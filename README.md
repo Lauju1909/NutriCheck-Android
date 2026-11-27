@@ -4,6 +4,7 @@
 
 ## Highlights in Version 2.0.0
 
+- **Essen in einfacher Sprache & per Spracheingabe (Mikrofon):** Sag oder schreib einfach, was du gegessen hast (z. B. *„2 Scheiben Brot mit Käse“* oder *„1 Teller Nudelsuppe mit Karotten“*). Die App erkennt Zutaten, Mengen und Tageszeit offline selbst und stellt bei Unklarheiten kurze, vorlesbare 1-Tipp-Rückfragen.
 - **Über 240 deutsche Offline-Grundzutaten:** Realistische, vollständige Nährwerte (inkl. Ballaststoffe, Zucker, Salz, gesättigte Fette, Vitamin C, D, B12, Folat, Eisen, Calcium, Magnesium, Kalium) – 100 % offline verfügbar.
 - **1-Tipp-Zutaten-Assistent (14 Alltagsgerichte):** Suppe, Eintopf, Cremesuppe, Pasta, Pfannengericht/Curry, Auflauf/Gratin, Pizza/Flammkuchen, Wrap/Döner, Brotzeit, Haferbrei/Smoothie, Müsli/Quark, Salat/Bowl, Reis-/Kartoffelgericht & Snacks – fragt gezielt nach Vollkorn, Öl/Butter/Sahne, Käse & Gemüse.
 - **Eigene Rezepte & Lieblingsmahlzeiten:** Eigene Gerichte (z. B. *Meine Gemüsenudelsuppe – 4 Portionen*) speichern und später mit 1 Tipp als ½, 1, 1½ oder 2 Portionen eintragen.

@@ -639,6 +639,37 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveVoiceMealDirectly(
+        title: String,
+        mealType: MealType,
+        ingredients: List<DraftIngredient>,
+        onSaved: () -> Unit
+    ) {
+        if (ingredients.isEmpty()) {
+            announce("Bitte mindestens eine Zutat auswählen.")
+            return
+        }
+        viewModelScope.launch {
+            val warnings = PlausibilityChecker.checkDraftIngredients(ingredients)
+            val finalTitle = title.trim().ifBlank { ingredients.first().name }
+            repository.saveMeal(
+                existingId = 0L,
+                date = _selectedDate.value.toString(),
+                mealType = mealType,
+                title = finalTitle,
+                photoPath = null,
+                source = MealSource.MANUAL,
+                integrityNote = warnings.firstOrNull(),
+                ingredients = ingredients
+            )
+            announce(
+                message = "„$finalTitle“ mit ${ingredients.size} Zutaten gespeichert.",
+                shortMessage = "$finalTitle gespeichert."
+            )
+            onSaved()
+        }
+    }
+
     fun deleteMeal(mealId: Long, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteMeal(mealId)

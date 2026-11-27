@@ -50,6 +50,7 @@ import com.nutricheck.app.ui.screens.MealEditorScreen
 import com.nutricheck.app.ui.screens.ProfileScreen
 import com.nutricheck.app.ui.screens.RecipesScreen
 import com.nutricheck.app.ui.screens.TodayScreen
+import com.nutricheck.app.ui.screens.VoiceMealInputScreen
 import com.nutricheck.app.ui.theme.NutriCheckTheme
 
 class MainActivity : ComponentActivity() {
@@ -71,6 +72,7 @@ private object Routes {
     const val EDITOR = "editor"
     const val BARCODE = "barcode"
     const val RECIPES = "recipes"
+    const val VOICE = "voice"
 }
 
 @Composable
@@ -195,6 +197,9 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                                 speechHelper.speak(vm.buildSpokenDailyStatus())
                             }
                         },
+                        onOpenVoiceInput = {
+                            navController.navigate(Routes.VOICE)
+                        },
                         onAddWater = { vm.addWater(it) },
                         onAddMealForType = { type ->
                             pendingMealType = type
@@ -238,6 +243,9 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         defaultMealType = pendingMealType,
                         lastMealForType = latestMealsByType[pendingMealType],
                         recipeCount = recipes.size,
+                        onOpenVoiceInput = {
+                            navController.navigate(Routes.VOICE)
+                        },
                         onPhotoCaptured = { uri, savedPath ->
                             wizardPhotoPath = savedPath
                             vm.analyzePhoto(uri)
@@ -260,6 +268,41 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         onOpenManualEditor = {
                             vm.startNewDraft(mealType = pendingMealType, source = MealSource.MANUAL)
                             navController.navigate(Routes.EDITOR)
+                        }
+                    )
+                }
+
+                composable(Routes.VOICE) {
+                    VoiceMealInputScreen(
+                        defaultMealType = pendingMealType,
+                        catalog = catalog,
+                        simpleLanguage = profile.simpleLanguage,
+                        isSpeaking = isSpeaking,
+                        onSpeakText = { speechHelper.speak(it) },
+                        onStopSpeaking = { speechHelper.stop() },
+                        onBack = {
+                            speechHelper.stop()
+                            navController.popBackStack()
+                        },
+                        onSaveDirectly = { title, mealType, ingredients ->
+                            vm.saveVoiceMealDirectly(title, mealType, ingredients) {
+                                navController.navigate(Routes.TODAY) {
+                                    popUpTo(Routes.TODAY) { inclusive = true }
+                                }
+                            }
+                        },
+                        onOpenInEditor = { title, mealType, ingredients ->
+                            vm.startNewDraft(
+                                mealType = mealType,
+                                source = MealSource.MANUAL,
+                                title = title,
+                                ingredients = ingredients
+                            )
+                            navController.navigate(Routes.EDITOR)
+                        },
+                        onOpenDishWizard = {
+                            wizardPhotoPath = null
+                            navController.navigate(Routes.WIZARD)
                         }
                     )
                 }

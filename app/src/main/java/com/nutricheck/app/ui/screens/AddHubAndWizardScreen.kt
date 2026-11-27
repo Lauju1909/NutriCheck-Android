@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RestaurantMenu
@@ -88,6 +89,7 @@ fun AddHubScreen(
     defaultMealType: MealType,
     lastMealForType: MealWithIngredients?,
     recipeCount: Int,
+    onOpenVoiceInput: () -> Unit,
     onPhotoCaptured: (Uri, String) -> Unit,
     onOpenBarcodeScanner: () -> Unit,
     onOpenDishWizard: () -> Unit,
@@ -139,6 +141,16 @@ fun AddHubScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        item {
+            ActionTileCard(
+                icon = Icons.Default.Mic,
+                title = "Einfach sagen oder schreiben (Mikrofon)",
+                subtitle = "Sag z. B. „2 Scheiben Brot mit Käse“ oder „1 Teller Nudelsuppe“ – die App erkennt alles und fragt bei Unklarheiten kurz nach.",
+                cardBorder = cardBorder,
+                onClick = onOpenVoiceInput
+            )
         }
 
         if (lastMealForType != null) {

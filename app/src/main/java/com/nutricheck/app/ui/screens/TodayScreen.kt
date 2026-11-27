@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalDrink
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -85,6 +86,7 @@ fun TodayScreen(
     onNextDay: () -> Unit,
     onSelectToday: () -> Unit,
     onToggleSpeakDailyStatus: () -> Unit,
+    onOpenVoiceInput: () -> Unit,
     onAddWater: (Int) -> Unit,
     onAddMealForType: (MealType) -> Unit,
     onCopyLastMealForType: (MealWithIngredients, MealType) -> Unit,
@@ -197,6 +199,28 @@ fun TodayScreen(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = if (isSpeakingStatus) "Vorlesen stoppen" else "Tagesstatus vorlesen",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onOpenVoiceInput,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .semantics {
+                        contentDescription = "Essen einfach sagen oder schreiben. Mit Spracheingabe und automatischen kurzen Rückfragen."
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Essen einfach sagen oder schreiben",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
