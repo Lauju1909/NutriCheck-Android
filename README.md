@@ -1,20 +1,26 @@
-# NutriCheck (Barrierefreie Ernährungs-App für Android)
+# NutriCheck v2.0.0 (Barrierefreie Ernährungs-App für Android)
 
-**NutriCheck** ist eine 100 % kostenlose, lokale und **vollständig TalkBack-barrierefreie** Android-App zum ehrlichen Tracken von Ernährung, Kalorien, Ballaststoffen, Makronährstoffen, Vitaminen, Mineralstoffen und Wasser.
+**NutriCheck** ist eine 100 % kostenlose, lokale und **vollständig TalkBack-barrierefreie** Android-App zum ehrlichen Tracken von Ernährung, Kalorien, Ballaststoffen, Makronährstoffen, Vitaminen (inkl. Folat), Mineralstoffen und Wasser.
 
-## Funktionen
+## Highlights in Version 2.0.0
 
-- **Mahlzeiten-Tracking:** Frühstück, Mittagessen, Abendbrot, Snacks & Wasser-Tracker – jederzeit bearbeitbar.
-- **Zutaten-basiert statt pauschaler Gerichtsnamen:** Jedes Gericht wird aus seinen tatsächlichen Zutaten und Mengen berechnet (z. B. *Vollkornnudeln + Gemüse* vs. *weiße Nudeln + Brühe*).
-- **Anti-Austricks- & Plausibilitäts-Schutz:** Ein einfaches Umbenennen (z. B. *Nudelsuppe → Nudeleintopf*) ändert keine Nährwerte. Unrealistische Fantasiewerte bei eigenen Lebensmitteln werden mathematisch geprüft und blockiert.
-- **Einfacher 1-Tipp-Zutaten-Assistent:** Nach einem Foto (kostenlose On-Device ML Kit Erkennung, optional kostenloser Gemini Free-Tier-Key) oder direkt per Auswahl fragt die App kurz und einfach mit großen Chips die entscheidenden Zutaten ab, statt blind zu raten.
-- **Kostenloser Barcode-Scanner:** CameraX + Google ML Kit + offene **Open Food Facts API** (inkl. barrierefreier manueller EAN-Eingabe).
-- **Optimal-Check (16 Nährstoffe + Wasser):** DGE-orientierte Zielwerte mit Ampel-Bewertung (Optimal / Etwas niedrig / Zu niedrig), Score und konkreten Tipps.
-- **Tag-, Wochen- & Monatsansicht:** Balkendiagramme mit vollständiger TalkBack-Vorlesefunktion und antippbarem Monatskalender.
-- **Barrierefrei für blinde & sehbehinderte Menschen:** Optimiert für TalkBack mit klaren deutschen `contentDescription`s, `heading()`-Struktur, `LiveRegion`-Ansagen, hohen Kontrasten und 48dp-Tippflächen.
-- **100 % lokal & kostenlos:** Alle Daten bleiben in der lokalen Room-Datenbank auf dem Gerät, inkl. JSON-Backup-Export.
+- **Über 240 deutsche Offline-Grundzutaten:** Realistische, vollständige Nährwerte (inkl. Ballaststoffe, Zucker, Salz, gesättigte Fette, Vitamin C, D, B12, Folat, Eisen, Calcium, Magnesium, Kalium) – 100 % offline verfügbar.
+- **1-Tipp-Zutaten-Assistent (14 Alltagsgerichte):** Suppe, Eintopf, Cremesuppe, Pasta, Pfannengericht/Curry, Auflauf/Gratin, Pizza/Flammkuchen, Wrap/Döner, Brotzeit, Haferbrei/Smoothie, Müsli/Quark, Salat/Bowl, Reis-/Kartoffelgericht & Snacks – fragt gezielt nach Vollkorn, Öl/Butter/Sahne, Käse & Gemüse.
+- **Eigene Rezepte & Lieblingsmahlzeiten:** Eigene Gerichte (z. B. *Meine Gemüsenudelsuppe – 4 Portionen*) speichern und später mit 1 Tipp als ½, 1, 1½ oder 2 Portionen eintragen.
+- **Letzte Mahlzeit kopieren:** Gleiches Frühstück oder Mittagessen mit 1 Tipp übernehmen und bei Bedarf anpassen.
+- **Foto-Erkennung & Barcode-Scanner auf Profi-Niveau:**
+  - Kostenlose On-Device ML Kit Foto-Erkennung mit umfangreichem Englisch→Deutsch-Lebensmittel-Mapping + direkter Zutaten-Auswahl.
+  - Optionaler kostenloser Gemini Free-Tier-Modus mit strukturiertem JSON-Format (erkannte Zutaten + 1-Tipp-Rückfragen).
+  - Barcode-Scanner (Open Food Facts) mit **Signalton + Vibration**, sofortiger TalkBack-Ansage und freundlicher Nachfrage zum Ergänzen fehlender Ballaststoffe von der Packung.
+- **Stärkerer Anti-Austricks- & Plausibilitäts-Schutz:** Umbenennen ändert keine Nährwerte; unrealistische Portionsgrößen (z. B. > 80 g Leinsamen, > 100 g Öl), Fantasiewerte und doppelte Einträge werden erkannt; transparente **„Ehrlichkeit & Genauigkeit“**-Anzeige.
+- **Smarter Optimal-Coach (17 Nährstoffe + Wasser):**
+  - Automatische Lebensmittel-Vorschläge mit konkreten Gramm-Angaben aus der lokalen Datenbank für fehlende Nährstoffe.
+  - Großer Button **„Tagesstatus vorlesen“** (deutsche Sprachausgabe per Android TextToSpeech).
+  - Wochen- & Monats-Coach mit **Vergleich zur Vorwoche/zum Vormonat** (Trendpfeile + Text), **Muster-Erkennung** und **Nährstoff-Filterung** (Kalorien, Ballaststoffe, Eiweiß, Zucker, Salz, Wasser).
+- **Maximale Barrierefreiheit (TalkBack / Blinde & Sehbehinderte):** `contentDescription`, `stateDescription`, `heading()`, `LiveRegion`, mindestens 48dp Tippflächen, 200 %-Schriftgrößen-Unterstützung, **Extra hoher Kontrast** & **Einfache Sprache / Kurze Ansagen**.
+- **Lokales Backup (Export & Import) + Arzt-CSV-Export:** Sicheres JSON-Backup speichern & wiederherstellen (Storage Access Framework) plus Excel/LibreOffice-kompatibler CSV-Export für Arzt oder Ernährungsberatung.
 
-## Bauen
+## Bauen & Testen
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug

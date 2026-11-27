@@ -1,5 +1,6 @@
 package com.nutricheck.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
@@ -49,9 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,6 +68,7 @@ import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientProfile
 import com.nutricheck.app.ui.MealDraftState
+import com.nutricheck.app.ui.theme.LocalHighContrast
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,17 +86,28 @@ fun MealEditorScreen(
     onUpdateGrams: (String, Double) -> Unit,
     onRemoveIngredient: (String) -> Unit,
     onSearchOnline: (String) -> Unit,
+    onSaveAsRecipe: (String, Int) -> Unit,
     onSave: () -> Unit
 ) {
+    val highContrast = LocalHighContrast.current
+    val cardBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
+
     var searchQuery by remember { mutableStateOf("") }
     var showCustomDialog by remember { mutableStateOf(false) }
+    var showSaveRecipeDialog by remember { mutableStateOf(false) }
 
     val filteredLocal = remember(searchQuery, catalog) {
-        if (searchQuery.isBlank()) catalog.take(15)
+        if (searchQuery.isBlank()) catalog.take(18)
         else catalog.filter {
             it.name.contains(searchQuery, ignoreCase = true) ||
                 it.category.contains(searchQuery, ignoreCase = true)
-        }.take(25)
+        }.take(30)
+    }
+
+    val allWarnings = buildList {
+        draft.integrityWarning?.let { add(it) }
+        draft.duplicateMealWarning?.let { add(it) }
+        addAll(draft.portionWarnings)
     }
 
     Scaffold(
@@ -137,19 +154,29 @@ fun MealEditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (draft.integrityWarning != null) {
+                    if (allWarnings.isNotEmpty()) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
+                            border = cardBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = "Plausibilitäts-Hinweis: ${allWarnings.joinToString(" ")}"
+                                }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.Warning, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(draft.integrityWarning, style = MaterialTheme.typography.bodySmall)
+                                allWarnings.forEach { warn ->
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(warn, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
                     }
@@ -160,13 +187,21 @@ fun MealEditorScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.semantics { heading() }
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         MealType.entries.forEach { type ->
+                            val isSelected = draft.mealType == type
                             FilterChip(
-                                selected = draft.mealType == type,
+                                selected = isSelected,
                                 onClick = { onMealTypeChange(type) },
                                 label = { Text(type.label) },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                    }
                             )
                         }
                     }
@@ -178,10 +213,12 @@ fun MealEditorScreen(
                 val t = draft.totalNutrients
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    border = cardBorder,
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "Gesamte Nährwerte aus deinen Zutaten: ${t.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(t.fiber)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(t.protein)} Gramm Eiweiß, ${OptimalCheckEngine.formatVal(t.carbs)} Gramm Kohlenhydrate, ${OptimalCheckEngine.formatVal(t.fat)} Gramm Fett."
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = "Gesamte Nährwerte aus deinen Zutaten: ${t.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(t.fiber)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(t.protein)} Gramm Eiweiß, ${OptimalCheckEngine.formatVal(t.carbs)} Gramm Kohlenhydrate, ${OptimalCheckEngine.formatVal(t.fat)} Gramm Fett, ${OptimalCheckEngine.formatVal(t.folate)} Mikrogramm Folat."
                         }
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -196,7 +233,7 @@ fun MealEditorScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Eiweiß ${OptimalCheckEngine.formatVal(t.protein)} g · KH ${OptimalCheckEngine.formatVal(t.carbs)} g · Fett ${OptimalCheckEngine.formatVal(t.fat)} g · Zucker ${OptimalCheckEngine.formatVal(t.sugar)} g · Salz ${OptimalCheckEngine.formatVal(t.salt)} g",
+                            text = "Eiweiß ${OptimalCheckEngine.formatVal(t.protein)} g · KH ${OptimalCheckEngine.formatVal(t.carbs)} g · Fett ${OptimalCheckEngine.formatVal(t.fat)} g · Zucker ${OptimalCheckEngine.formatVal(t.sugar)} g · Salz ${OptimalCheckEngine.formatVal(t.salt)} g · Folat ${OptimalCheckEngine.formatVal(t.folate)} µg",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -216,7 +253,7 @@ fun MealEditorScreen(
             if (draft.ingredients.isEmpty()) {
                 item {
                     Text(
-                        text = "Noch keine Zutaten ausgewählt. Wähle unten Zutaten aus der Datenbank oder lege eine eigene Zutat an.",
+                        text = "Noch keine Zutaten ausgewählt. Wähle unten Zutaten aus der Offline-Datenbank (${catalog.size} Einträge) oder lege eine eigene Zutat an.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -225,24 +262,41 @@ fun MealEditorScreen(
                 items(draft.ingredients, key = { it.localId }) { ing ->
                     DraftIngredientCard(
                         ingredient = ing,
+                        cardBorder = cardBorder,
                         onUpdateGrams = { g -> onUpdateGrams(ing.localId, g) },
                         onRemove = { onRemoveIngredient(ing.localId) }
                     )
                 }
             }
 
-            // Speichern-Button
+            // Speichern & Als Rezept speichern
             item {
-                Button(
-                    onClick = onSave,
-                    enabled = draft.ingredients.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Mahlzeit speichern")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onSave,
+                        enabled = draft.ingredients.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Mahlzeit speichern")
+                    }
+                    OutlinedButton(
+                        onClick = { showSaveRecipeDialog = true },
+                        enabled = draft.ingredients.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "Aktuelle Zutaten als eigenes Rezept mit Portionen speichern"
+                            }
+                    ) {
+                        Icon(Icons.Default.Book, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Als eigenes Rezept speichern (z. B. 4 Portionen)")
+                    }
                 }
             }
 
@@ -258,21 +312,20 @@ fun MealEditorScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("Zutat suchen (z. B. Vollkornnudeln, Karotten)") },
+                        label = { Text("Zutat suchen (z. B. Vollkornnudeln, Karotten, Linsen)") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = { onSearchOnline(searchQuery) },
                             enabled = searchQuery.trim().length >= 2 && !isSearchingOnline,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             if (isSearchingOnline) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -282,11 +335,9 @@ fun MealEditorScreen(
                         }
                         OutlinedButton(
                             onClick = { showCustomDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Eigene Zutat")
+                            Text("Eigene Zutat anlegen")
                         }
                     }
                 }
@@ -302,12 +353,12 @@ fun MealEditorScreen(
                     )
                 }
                 items(onlineResults, key = { "online_${it.name}_${it.barcode}" }) { item ->
-                    CatalogPickRow(item = item, onAdd = { onAddCatalogItem(item) })
+                    CatalogPickRow(item = item, cardBorder = cardBorder, onAdd = { onAddCatalogItem(item) })
                 }
             }
 
             items(filteredLocal, key = { "local_${it.id}_${it.name}" }) { item ->
-                CatalogPickRow(item = item, onAdd = { onAddCatalogItem(item) })
+                CatalogPickRow(item = item, cardBorder = cardBorder, onAdd = { onAddCatalogItem(item) })
             }
         }
     }
@@ -321,16 +372,83 @@ fun MealEditorScreen(
             }
         )
     }
+
+    if (showSaveRecipeDialog) {
+        SaveAsRecipeDialog(
+            defaultName = draft.title.ifBlank { draft.ingredients.firstOrNull()?.name ?: "Mein Rezept" },
+            onDismiss = { showSaveRecipeDialog = false },
+            onConfirm = { name, servings ->
+                onSaveAsRecipe(name, servings)
+                showSaveRecipeDialog = false
+            }
+        )
+    }
 }
 
 @Composable
+private fun SaveAsRecipeDialog(
+    defaultName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Int) -> Unit
+) {
+    var name by remember { mutableStateOf(defaultName) }
+    var servingsText by remember { mutableStateOf("4") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Als eigenes Rezept speichern") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Gib den Namen und die Anzahl der Portionen für die eingetragenen Gesamtzutaten an (z. B. 4 Portionen für einen ganzen Topf Suppe).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Rezeptname") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = servingsText,
+                    onValueChange = { servingsText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Anzahl Portionen (z. B. 1, 2, 4)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val servings = servingsText.toIntOrNull()?.coerceIn(1, 50) ?: 1
+                    onConfirm(name.trim().ifBlank { defaultName }, servings)
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Rezept speichern")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Abbrechen")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun DraftIngredientCard(
     ingredient: DraftIngredient,
+    cardBorder: BorderStroke?,
     onUpdateGrams: (Double) -> Unit,
     onRemove: () -> Unit
 ) {
     val t = ingredient.totalNutrients
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -355,10 +473,11 @@ private fun DraftIngredientCard(
                     Icon(Icons.Default.Delete, contentDescription = "${ingredient.name} entfernen")
                 }
             }
-            Row(
+            // FlowRow statt festem Row, damit auch bei 200 % Schriftgröße nichts abgeschnitten wird
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = { onUpdateGrams((ingredient.grams - 25.0).coerceAtLeast(5.0)) },
@@ -400,10 +519,11 @@ private fun DraftIngredientCard(
 }
 
 @Composable
-private fun CatalogPickRow(item: FoodCatalogEntity, onAdd: () -> Unit) {
+private fun CatalogPickRow(item: FoodCatalogEntity, cardBorder: BorderStroke?, onAdd: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        border = cardBorder
     ) {
         Row(
             modifier = Modifier
@@ -416,7 +536,7 @@ private fun CatalogPickRow(item: FoodCatalogEntity, onAdd: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "${item.name}, pro 100 Gramm: ${item.calPer100g.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(item.fiberPer100g)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(item.proteinPer100g)} Gramm Eiweiß."
+                        contentDescription = "${item.name}, Kategorie ${item.category}, pro 100 Gramm: ${item.calPer100g.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(item.fiberPer100g)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(item.proteinPer100g)} Gramm Eiweiß."
                     }
             ) {
                 Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -455,14 +575,15 @@ private fun CustomIngredientDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 item {
                     OutlinedTextField(
                         value = gramsText, onValueChange = { gramsText = it },
                         label = { Text("Gegessene Menge (g)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 item {
@@ -470,7 +591,8 @@ private fun CustomIngredientDialog(
                         value = kcalText, onValueChange = { kcalText = it },
                         label = { Text("Kalorien pro 100 g (kcal)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 item {
@@ -523,41 +645,46 @@ private fun CustomIngredientDialog(
                 }
                 if (errorList.isNotEmpty()) {
                     item {
-                        errorList.forEach { err ->
-                            Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                            errorList.forEach { err ->
+                                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                if (name.isBlank()) {
-                    errorList = listOf("Bitte einen Namen eingeben.")
-                    return@Button
-                }
-                val grams = gramsText.replace(",", ".").toDoubleOrNull() ?: 100.0
-                val profile = NutrientProfile(
-                    calories = kcalText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    protein = proteinText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    carbs = carbsText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    fat = fatText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    fiber = fiberText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    sugar = sugarText.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                    salt = saltText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                )
-                val check = PlausibilityChecker.validateCustomFoodPer100g(profile)
-                if (!check.isValid) {
-                    errorList = check.blockingErrors
-                } else {
-                    onConfirm(name, grams, profile)
-                }
-            }) {
+            Button(
+                onClick = {
+                    if (name.isBlank()) {
+                        errorList = listOf("Bitte einen Namen eingeben.")
+                        return@Button
+                    }
+                    val grams = gramsText.replace(",", ".").toDoubleOrNull() ?: 100.0
+                    val profile = NutrientProfile(
+                        calories = kcalText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        protein = proteinText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        carbs = carbsText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        fat = fatText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        fiber = fiberText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        sugar = sugarText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                        salt = saltText.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    )
+                    val check = PlausibilityChecker.validateCustomFoodPer100g(profile)
+                    if (!check.isValid) {
+                        errorList = check.blockingErrors
+                    } else {
+                        onConfirm(name, grams, profile)
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Prüfen & Hinzufügen")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
         }
     )
 }

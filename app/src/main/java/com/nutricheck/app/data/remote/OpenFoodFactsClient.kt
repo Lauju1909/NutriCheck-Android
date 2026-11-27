@@ -6,9 +6,13 @@ import android.util.Base64
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.nutricheck.app.data.FoodCatalogSeed
 import com.nutricheck.app.data.local.FoodCatalogEntity
 import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
+import com.nutricheck.app.domain.FoodLabelMapper
+import com.nutricheck.app.domain.GeminiPhotoParser
+import com.nutricheck.app.domain.StructuredGeminiPhotoResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -24,6 +28,7 @@ import kotlin.coroutines.resume
 
 /**
  * 100 % kostenlose Open Food Facts API (kein API-Key, kein Abo).
+ * Prüft automatisch, ob wichtige Angaben wie Ballaststoffe fehlen (fiberKnown).
  */
 class OpenFoodFactsClient {
     private val client = OkHttpClient.Builder()
@@ -35,7 +40,7 @@ class OpenFoodFactsClient {
         val url = "https://world.openfoodfacts.org/api/v2/product/$barcode.json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "NutriCheck-Android/1.0 (free open-source nutrition tracker)")
+            .header("User-Agent", "NutriCheck-Android/2.0 (free open-source nutrition tracker)")
             .build()
 
         runCatching {
@@ -53,10 +58,10 @@ class OpenFoodFactsClient {
     suspend fun searchGermanProducts(query: String): List<FoodCatalogEntity> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val url = "https://de.openfoodfacts.org/cgi/search.pl?search_terms=$encoded&search_simple=1&action=process&json=1&page_size=12"
+        val url = "https://de.openfoodfacts.org/cgi/search.pl?search_terms=$encoded&search_simple=1&action=process&json=1&page_size=14"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "NutriCheck-Android/1.0 (free open-source nutrition tracker)")
+            .header("User-Agent", "NutriCheck-Android/2.0 (free open-source nutrition tracker)")
             .build()
 
         runCatching {
@@ -76,7 +81,7 @@ class OpenFoodFactsClient {
         }.getOrDefault(emptyList())
     }
 
-    private fun parseProductJson(p: JSONObject, barcode: String?): FoodCatalogEntity? {
+    internal fun parseProductJson(p: JSONObject, barcode: String?): FoodCatalogEntity? {
         val rawName = p.optString("product_name_de").ifBlank { p.optString("product_name") }.trim()
         if (rawName.isBlank()) return null
         val brand = p.optString("brands").split(",").firstOrNull()?.trim().orEmpty()
@@ -87,26 +92,34 @@ class OpenFoodFactsClient {
         }
         val n = p.optJSONObject("nutriments") ?: return null
         val kcal = n.optDouble("energy-kcal_100g", Double.NaN).takeIf { !it.isNaN() }
-            ?: (n.optDouble("energy_100g", 0.0) / 4.184)
-        val protein = n.optDouble("proteins_100g", 0.0).coerceAtLeast(0.0)
-        val carbs = n.optDouble("carbohydrates_100g", 0.0).coerceAtLeast(0.0)
-        val fat = n.optDouble("fat_100g", 0.0).coerceAtLeast(0.0)
-        val satFat = n.optDouble("saturated-fat_100g", 0.0).coerceAtLeast(0.0)
-        val fiber = n.optDouble("fiber_100g", 0.0).coerceAtLeast(0.0)
-        val sugar = n.optDouble("sugars_100g", 0.0).coerceAtLeast(0.0)
-        val salt = n.optDouble("salt_100g", 0.0).coerceAtLeast(0.0)
-        val vitC = (n.optDouble("vitamin-c_100g", 0.0) * 1000.0).coerceAtLeast(0.0) // g -> mg
-        val iron = (n.optDouble("iron_100g", 0.0) * 1000.0).coerceAtLeast(0.0)
-        val calcium = (n.optDouble("calcium_100g", 0.0) * 1000.0).coerceAtLeast(0.0)
-        val magnesium = (n.optDouble("magnesium_100g", 0.0) * 1000.0).coerceAtLeast(0.0)
-        val potassium = (n.optDouble("potassium_100g", 0.0) * 1000.0).coerceAtLeast(0.0)
+            ?: (n.optDouble("energy_100g", 0.0).takeIf { !it.isNaN() }?.div(4.184) ?: 0.0)
+        val protein = n.optDouble("proteins_100g", 0.0).safeNonNegative()
+        val carbs = n.optDouble("carbohydrates_100g", 0.0).safeNonNegative()
+        val fat = n.optDouble("fat_100g", 0.0).safeNonNegative()
+        val satFat = n.optDouble("saturated-fat_100g", 0.0).safeNonNegative()
+
+        val hasFiberField = (n.has("fiber_100g") && !n.isNull("fiber_100g") && !n.optDouble("fiber_100g", Double.NaN).isNaN())
+        val fiber = if (hasFiberField) n.optDouble("fiber_100g", 0.0).safeNonNegative() else 0.0
+
+        val sugar = n.optDouble("sugars_100g", 0.0).safeNonNegative()
+        val salt = n.optDouble("salt_100g", 0.0).safeNonNegative()
+        val vitC = (n.optDouble("vitamin-c_100g", 0.0).safeNonNegative() * 1000.0) // g -> mg
+        val vitD = (n.optDouble("vitamin-d_100g", 0.0).safeNonNegative() * 1_000_000.0) // g -> µg
+        val vitB12 = (n.optDouble("vitamin-b12_100g", 0.0).safeNonNegative() * 1_000_000.0) // g -> µg
+        val folateRaw = n.optDouble("vitamin-b9_100g", Double.NaN).takeIf { !it.isNaN() }
+            ?: n.optDouble("folates_100g", 0.0)
+        val folate = (folateRaw.safeNonNegative() * 1_000_000.0) // g -> µg
+        val iron = (n.optDouble("iron_100g", 0.0).safeNonNegative() * 1000.0)
+        val calcium = (n.optDouble("calcium_100g", 0.0).safeNonNegative() * 1000.0)
+        val magnesium = (n.optDouble("magnesium_100g", 0.0).safeNonNegative() * 1000.0)
+        val potassium = (n.optDouble("potassium_100g", 0.0).safeNonNegative() * 1000.0)
 
         return FoodCatalogEntity(
             name = displayName,
             category = "Gescannt / Open Food Facts",
             barcode = barcode,
             defaultPortionGrams = 100.0,
-            calPer100g = kcal.coerceAtLeast(0.0),
+            calPer100g = kcal.safeNonNegative(),
             proteinPer100g = protein,
             carbsPer100g = carbs,
             fatPer100g = fat,
@@ -115,44 +128,72 @@ class OpenFoodFactsClient {
             sugarPer100g = sugar,
             saltPer100g = salt,
             vitCPer100g = vitC,
+            vitDPer100g = vitD,
+            vitB12Per100g = vitB12,
+            folatePer100g = folate,
             ironPer100g = iron,
             calciumPer100g = calcium,
             magnesiumPer100g = magnesium,
-            potassiumPer100g = potassium
+            potassiumPer100g = potassium,
+            fiberKnown = hasFiberField
         )
     }
+
+    private fun Double.safeNonNegative(): Double = if (this.isNaN() || this.isInfinite() || this < 0.0) 0.0 else this
 }
 
 data class PhotoAnalysisResult(
     val detectedLabels: List<String>,
+    val germanLabels: List<String>,
     val suggestedTemplates: List<DishTemplate>,
-    val aiHint: String? = null
+    val suggestedCatalogItems: List<FoodCatalogEntity> = emptyList(),
+    val aiHint: String? = null,
+    val structuredAiResult: StructuredGeminiPhotoResult? = null
 )
 
 /**
- * 100 % kostenlose On-Device Foto-Analyse mit Google ML Kit (offline)
- * + optionaler kostenloser Gemini Free-Tier-Modus, falls Nutzer einen Key einträgt.
+ * 100 % kostenlose On-Device Foto-Analyse mit Google ML Kit (offline) + Deutsch-Mapping
+ * + optionaler kostenloser Gemini Free-Tier-Modus mit strukturiertem JSON-Format.
  */
 class PhotoFoodAnalyzer(private val context: Context) {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    suspend fun analyzePhoto(uri: Uri, optionalGeminiKey: String): PhotoAnalysisResult {
-        val labels = runOnDeviceLabeling(uri)
-        val templates = DishQuestionTemplates.matchTemplatesForLabels(labels)
+    suspend fun analyzePhoto(
+        uri: Uri,
+        optionalGeminiKey: String,
+        catalog: List<FoodCatalogEntity> = FoodCatalogSeed.items
+    ): PhotoAnalysisResult {
+        val rawLabels = runOnDeviceLabeling(uri)
+        val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
+        val mapped = FoodLabelMapper.mapLabels(rawLabels, effectiveCatalog)
+
         var aiHint: String? = null
+        var structuredResult: StructuredGeminiPhotoResult? = null
+        var finalTemplates = mapped.suggestedTemplates
 
         if (optionalGeminiKey.isNotBlank()) {
-            aiHint = runOptionalGeminiFreeHint(uri, optionalGeminiKey)
+            val rawGemini = runOptionalGeminiFreeStructured(uri, optionalGeminiKey)
+            if (rawGemini != null) {
+                structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+                aiHint = structuredResult?.confidenceNote ?: rawGemini.take(280)
+                val aiTpl = DishQuestionTemplates.findById(structuredResult?.templateId)
+                if (aiTpl != null) {
+                    finalTemplates = (listOf(aiTpl) + finalTemplates.filterNot { it.id == aiTpl.id })
+                }
+            }
         }
 
         return PhotoAnalysisResult(
-            detectedLabels = labels,
-            suggestedTemplates = templates,
-            aiHint = aiHint
+            detectedLabels = rawLabels,
+            germanLabels = mapped.germanLabels,
+            suggestedTemplates = finalTemplates,
+            suggestedCatalogItems = mapped.suggestedCatalogItems,
+            aiHint = aiHint,
+            structuredAiResult = structuredResult
         )
     }
 
@@ -160,7 +201,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
         runCatching {
             val image = InputImage.fromFilePath(context, uri)
             val labeler = ImageLabeling.getClient(
-                ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build()
+                ImageLabelerOptions.Builder().setConfidenceThreshold(0.50f).build()
             )
             labeler.process(image)
                 .addOnSuccessListener { results ->
@@ -174,20 +215,23 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }
     }
 
-    private suspend fun runOptionalGeminiFreeHint(uri: Uri, apiKey: String): String? = withContext(Dispatchers.IO) {
+    private suspend fun runOptionalGeminiFreeStructured(uri: Uri, apiKey: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val prompt = "Nenne kurz auf Deutsch das wahrscheinlichste Gericht und 2 bis 4 sichtbare Hauptzutaten in einem kurzen Satz. Rate keine versteckten Zutaten, sondern sage kurz, was man nachfragen sollte (z. B. Nudelsorte oder Soße)."
             val bodyJson = JSONObject().apply {
                 put("contents", JSONArray().put(
                     JSONObject().put("parts", JSONArray()
-                        .put(JSONObject().put("text", prompt))
+                        .put(JSONObject().put("text", GeminiPhotoParser.STRUCTURED_PROMPT))
                         .put(JSONObject().put("inline_data", JSONObject()
                             .put("mime_type", "image/jpeg")
                             .put("data", b64)))
                     )
                 ))
+                put("generationConfig", JSONObject().apply {
+                    put("responseMimeType", "application/json")
+                    put("temperature", 0.2)
+                })
             }
             val req = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey")

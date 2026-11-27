@@ -1,6 +1,9 @@
 package com.nutricheck.app.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,22 +18,28 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -40,6 +49,8 @@ import com.nutricheck.app.model.ActivityLevel
 import com.nutricheck.app.model.DailyTargets
 import com.nutricheck.app.model.Gender
 import com.nutricheck.app.model.NutritionGoal
+import com.nutricheck.app.ui.theme.LocalHighContrast
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -48,9 +59,15 @@ fun ProfileScreen(
     profile: UserProfileEntity,
     targets: DailyTargets,
     onSaveProfile: (UserProfileEntity) -> Unit,
-    onExportBackup: ((String) -> Unit) -> Unit
+    onExportBackup: ((String) -> Unit) -> Unit,
+    onImportBackup: (String, Boolean, (Result<String>) -> Unit) -> Unit,
+    onExportDoctorCsv: ((String) -> Unit) -> Unit,
+    onAnnounce: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val highContrast = LocalHighContrast.current
+    val cardBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
+
     var ageText by remember(profile) { mutableStateOf(profile.age.toString()) }
     var heightText by remember(profile) { mutableStateOf(profile.heightCm.toString()) }
     var weightText by remember(profile) { mutableStateOf(profile.weightKg.toString()) }
@@ -61,6 +78,64 @@ fun ProfileScreen(
     var customKcalText by remember(profile) { mutableStateOf(profile.customCalories?.roundToInt()?.toString().orEmpty()) }
     var geminiKey by remember(profile) { mutableStateOf(profile.geminiApiKey) }
 
+    var pendingJsonToSave by remember { mutableStateOf<String?>(null) }
+    var pendingCsvToSave by remember { mutableStateOf<String?>(null) }
+    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
+    // SAF JSON Backup Export
+    val createJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingJsonToSave
+        pendingJsonToSave = null
+        if (uri != null && content != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                onAnnounce("JSON-Backup erfolgreich als Datei gespeichert.")
+            }.onFailure {
+                onAnnounce("Backup-Datei konnte nicht gespeichert werden.")
+            }
+        }
+    }
+
+    // SAF JSON Backup Import
+    val openJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (raw.isNullOrBlank()) {
+                onAnnounce("Datei konnte nicht gelesen werden oder ist leer.")
+            } else {
+                pendingImportJson = raw
+            }
+        }
+    }
+
+    // SAF CSV Export für Arzt / Ernährungsberatung
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val content = pendingCsvToSave
+        pendingCsvToSave = null
+        if (uri != null && content != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                onAnnounce("CSV-Bericht für Arzt oder Ernährungsberatung gespeichert.")
+            }.onFailure {
+                onAnnounce("CSV-Datei konnte nicht gespeichert werden.")
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -68,7 +143,7 @@ fun ProfileScreen(
     ) {
         item {
             Text(
-                text = "Profil & Persönliche Ziele",
+                text = "Profil, Ziele & Barrierefreiheit",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() }
@@ -80,48 +155,133 @@ fun ProfileScreen(
             )
         }
 
+        // Barrierefreiheit-Einstellungen (Extra hoher Kontrast + Einfache Sprache)
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Aktuelle Tagesziele (DGE-orientiert)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Kalorien: ${targets.nutrients.calories.roundToInt()} kcal · Ballaststoffe: mind. ${OptimalCheckEngine.formatVal(targets.nutrients.fiber)} g")
-                    Text("Eiweiß: ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} g · Wasser: ${targets.waterMl} ml · Salz: max. 6 g")
+            Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Barrierefreiheit & TalkBack",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .semantics(mergeDescendants = true) {
+                                stateDescription = if (profile.highContrast) "Eingeschaltet" else "Ausgeschaltet"
+                                contentDescription = "Extra hoher Kontrast für bessere Sichtbarkeit und klare Rahmen."
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Extra hoher Kontrast", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Maximale Farbkontraste und deutliche Kartenrahmen",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = profile.highContrast,
+                            onCheckedChange = { enabled ->
+                                onSaveProfile(profile.copy(highContrast = enabled))
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .semantics(mergeDescendants = true) {
+                                stateDescription = if (profile.simpleLanguage) "Eingeschaltet" else "Ausgeschaltet"
+                                contentDescription = "Einfache Sprache und kurze Ansagen für TalkBack und Vorlesefunktion."
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Einfache Sprache / Kurze Ansagen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Kürzere, leicht verständliche Tipps und Vorlesetexte",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = profile.simpleLanguage,
+                            onCheckedChange = { enabled ->
+                                onSaveProfile(profile.copy(simpleLanguage = enabled))
+                            }
+                        )
+                    }
                 }
             }
         }
 
+        // Aktuelle Tagesziele
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Aktuelle Tagesziele nach DGE: ${targets.nutrients.calories.roundToInt()} Kilokalorien, mindestens ${OptimalCheckEngine.formatVal(targets.nutrients.fiber)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} Gramm Eiweiß, ${targets.waterMl} Milliliter Wasser, 300 Mikrogramm Folat, maximal 6 Gramm Salz."
+                    },
+                border = cardBorder
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Aktuelle Tagesziele (DGE-orientiert)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Kalorien: ${targets.nutrients.calories.roundToInt()} kcal · Ballaststoffe: mind. ${OptimalCheckEngine.formatVal(targets.nutrients.fiber)} g")
+                    Text("Eiweiß: ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} g · Wasser: ${targets.waterMl} ml · Folat: 300 µg · Salz: max. 6 g")
+                }
+            }
+        }
+
+        // Körperdaten (einzeln bzw. groß genug für 200 % Schriftgröße)
+        item {
+            Text("Körperdaten", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = ageText, onValueChange = { ageText = it },
-                    label = { Text("Alter") },
+                    label = { Text("Alter (Jahre)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
                 OutlinedTextField(
                     value = heightText, onValueChange = { heightText = it },
                     label = { Text("Größe (cm)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
                 OutlinedTextField(
                     value = weightText, onValueChange = { weightText = it },
                     label = { Text("Gewicht (kg)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
             }
         }
 
         item {
             Text("Geschlecht", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Gender.entries.forEach { g ->
+                    val isSelected = gender == g
                     FilterChip(
-                        selected = gender == g,
+                        selected = isSelected,
                         onClick = { gender = g },
                         label = { Text(g.label) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
                     )
                 }
             }
@@ -129,13 +289,19 @@ fun ProfileScreen(
 
         item {
             Text("Bewegung im Alltag", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 ActivityLevel.entries.forEach { a ->
+                    val isSelected = activity == a
                     FilterChip(
-                        selected = activity == a,
+                        selected = isSelected,
                         onClick = { activity = a },
                         label = { Text(a.label) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
                     )
                 }
             }
@@ -143,33 +309,44 @@ fun ProfileScreen(
 
         item {
             Text("Ernährungsziel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 NutritionGoal.entries.forEach { g ->
+                    val isSelected = goal == g
                     FilterChip(
-                        selected = goal == g,
+                        selected = isSelected,
                         onClick = { goal = g },
                         label = { Text(g.label) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
                     )
                 }
             }
         }
 
         item {
-            Text("Optionale eigene Zielwerte (leer = automatisch)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Optionale eigene Zielwerte (leer = automatisch)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = customKcalText, onValueChange = { customKcalText = it },
-                    label = { Text("Kalorien-Ziel") },
+                    label = { Text("Kalorien-Ziel (kcal)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
                 OutlinedTextField(
                     value = customFiberText, onValueChange = { customFiberText = it },
-                    label = { Text("Ballaststoffe (g)") },
+                    label = { Text("Ballaststoffe-Ziel (g)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f), singleLine = true
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
             }
         }
@@ -179,7 +356,7 @@ fun ProfileScreen(
                 value = geminiKey,
                 onValueChange = { geminiKey = it },
                 label = { Text("Optionaler kostenloser Gemini-API-Key (freiwillig)") },
-                supportingText = { Text("Die App funktioniert auch komplett ohne Key zu 100 % kostenlos offline.") },
+                supportingText = { Text("Die App funktioniert komplett ohne Key zu 100 % kostenlos offline. Mit kostenlosem Key erkennt die Foto-Analyse strukturierte Zutaten + Rückfragen.") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -210,24 +387,127 @@ fun ProfileScreen(
             }
         }
 
+        // Backup (Export + Import) & Arzt-/Ernährungs-CSV-Export
         item {
-            OutlinedButton(
-                onClick = {
-                    onExportBackup { json ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_SUBJECT, "NutriCheck Backup")
-                            putExtra(Intent.EXTRA_TEXT, json)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Backup speichern oder teilen"))
+            Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Backup & Arzt-Export (100 % lokal)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "Sichere alle Mahlzeiten, Rezepte, Wasserdaten und Ziele als JSON-Datei (z. B. für einen Handywechsel) oder exportiere eine CSV-Tabelle für Arzt oder Ernährungsberatung.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = {
+                            onExportBackup { json ->
+                                pendingJsonToSave = json
+                                createJsonLauncher.launch("NutriCheck-Backup-${LocalDate.now()}.json")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Text("Backup als JSON-Datei speichern")
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-            ) {
-                Text("Lokales Backup (JSON) exportieren")
+
+                    OutlinedButton(
+                        onClick = {
+                            openJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Text("Backup aus JSON-Datei importieren")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onExportDoctorCsv { csv ->
+                                pendingCsvToSave = csv
+                                createCsvLauncher.launch("NutriCheck-Arztbericht-${LocalDate.now()}.csv")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Text("CSV-Bericht für Arzt / Beratung speichern")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onExportDoctorCsv { csv ->
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/csv"
+                                    putExtra(Intent.EXTRA_SUBJECT, "NutriCheck Ernährungsbericht ${LocalDate.now()}")
+                                    putExtra(Intent.EXTRA_TEXT, csv)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "CSV-Bericht teilen"))
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("CSV-Bericht direkt teilen")
+                    }
+                }
             }
         }
+    }
+
+    val importPayload = pendingImportJson
+    if (importPayload != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportJson = null },
+            title = { Text("Backup wiederherstellen") },
+            text = {
+                Text(
+                    "Wie sollen die Daten aus der Backup-Datei eingelesen werden? „Zusammenführen“ behält deine bisherigen Einträge; „Ersetzen“ stellt exakt den Stand aus dem Backup her."
+                )
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            pendingImportJson = null
+                            onImportBackup(importPayload, false) {}
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Zusammenführen (behalten)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingImportJson = null
+                            onImportBackup(importPayload, true) {}
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Alles ersetzen")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingImportJson = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Abbrechen")
+                }
+            }
+        )
     }
 }

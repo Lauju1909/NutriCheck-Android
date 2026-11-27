@@ -1,7 +1,13 @@
 package com.nutricheck.app.domain
 
+import com.nutricheck.app.data.local.MealWithIngredients
+import com.nutricheck.app.model.DraftIngredient
+import com.nutricheck.app.model.HonestyMetrics
+import com.nutricheck.app.model.MealSource
+import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientProfile
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class PlausibilityResult(
     val isValid: Boolean,
@@ -10,9 +16,10 @@ data class PlausibilityResult(
 )
 
 /**
- * Schützt den Optimal-Check vor unrealistischen oder geschönten Eingaben.
- * Beispiel: Man kann nicht durch Umbenennen ("Nudelsuppe" -> "Nudeleintopf") oder
- * Fantasie-Nährwerte den Ballaststoff- oder Kalorien-Check künstlich grün machen.
+ * Schützt den Optimal-Check vor unrealistischen, doppelten oder geschönten Eingaben.
+ * Beispiel: Man kann nicht durch Umbenennen ("Nudelsuppe" -> "Nudeleintopf"),
+ * Fantasie-Nährwerte oder unrealistische Mengen (z. B. 120 g Leinsamen oder 150 g Öl)
+ * den Ballaststoff- oder Kalorien-Check künstlich grün machen.
  */
 object PlausibilityChecker {
 
@@ -21,7 +28,8 @@ object PlausibilityChecker {
         val warnings = mutableListOf<String>()
 
         if (profile.calories < 0 || profile.protein < 0 || profile.carbs < 0 ||
-            profile.fat < 0 || profile.fiber < 0 || profile.sugar < 0 || profile.salt < 0
+            profile.fat < 0 || profile.fiber < 0 || profile.sugar < 0 || profile.salt < 0 ||
+            profile.saturatedFat < 0
         ) {
             errors.add("Nährwerte dürfen nicht negativ sein.")
         }
@@ -80,5 +88,183 @@ object PlausibilityChecker {
             return "Hinweis: Ballaststoffe nach Foto-Aufnahme stark erhöht (+${OptimalCheckEngine.formatVal(newFiber - originalFiber)} g). Bitte nur echte Zutaten eintragen."
         }
         return null
+    }
+
+    /**
+     * Prüft einzelne Zutaten auf unrealistische Portionsgrößen in einer Mahlzeit
+     * (z. B. > 80 g Leinsamen/Chia, > 100 g Öl/Butter, > 35 g Ballaststoffe aus einer Zutat).
+     */
+    fun checkIngredientPortion(
+        name: String,
+        grams: Double,
+        per100g: NutrientProfile
+    ): List<String> {
+        val warnings = mutableListOf<String>()
+        val lower = name.lowercase()
+
+        val isSeedOrBran = lower.contains("leinsamen") || lower.contains("chia") ||
+            lower.contains("flohsamen") || lower.contains("kleie")
+        if (isSeedOrBran && grams > 80.0) {
+            warnings.add(
+                "Unplausible Menge: ${grams.roundToInt()} g $name in einer Portion (über 80 g). Bitte prüfe, ob du wirklich so viel gegessen hast."
+            )
+        }
+
+        val isPureFat = per100g.fat >= 75.0 ||
+            lower.contains("öl") || lower.contains("butter") || lower.contains("margarine")
+        if (isPureFat && grams > 100.0) {
+            warnings.add(
+                "Unplausible Menge: ${grams.roundToInt()} g $name in einer Portion (über 100 g Fett/Öl). Stimmt die Gramm-Angabe?"
+            )
+        }
+
+        val isNutOrNutButter = !isPureFat && per100g.fat >= 45.0 && per100g.calories >= 550.0
+        if (isNutOrNutButter && grams > 150.0) {
+            warnings.add(
+                "Sehr große Menge: ${grams.roundToInt()} g $name (${(per100g.calories * grams / 100.0).roundToInt()} kcal). Bitte Menge kurz prüfen."
+            )
+        }
+
+        if (per100g.salt >= 5.0 && grams > 40.0) {
+            warnings.add(
+                "Sehr salzreich: ${grams.roundToInt()} g $name enthalten ${OptimalCheckEngine.formatVal(per100g.salt * grams / 100.0)} g Salz. Stimmt die Menge?"
+            )
+        }
+
+        val totalFiberFromItem = per100g.fiber * grams / 100.0
+        if (!isSeedOrBran && totalFiberFromItem > 35.0) {
+            warnings.add(
+                "Ungewöhnlich viele Ballaststoffe (${OptimalCheckEngine.formatVal(totalFiberFromItem)} g) aus einer einzelnen Zutat ($name). Bitte Gramm-Angabe prüfen."
+            )
+        }
+
+        val isLiquidOrSoup = lower.contains("brühe") || lower.contains("tee") ||
+            lower.contains("kaffee") || lower.contains("wasser") || lower.contains("schorle") ||
+            lower.contains("milch") || lower.contains("drink")
+        if (!isLiquidOrSoup && grams > 1000.0) {
+            warnings.add(
+                "Über 1 kg einer einzelnen Zutat (${grams.roundToInt()} g $name). Bitte prüfe die Portion."
+            )
+        }
+
+        return warnings
+    }
+
+    /**
+     * Prüft alle Zutaten eines Entwurfs auf extreme Portionsgrößen und doppelte Zutaten.
+     */
+    fun checkDraftIngredients(ingredients: List<DraftIngredient>): List<String> {
+        val warnings = mutableListOf<String>()
+
+        // 1. Einzelzutaten-Portionen prüfen
+        ingredients.forEach { ing ->
+            warnings.addAll(checkIngredientPortion(ing.name, ing.grams, ing.per100g))
+        }
+
+        // 2. Doppelte Zutaten innerhalb derselben Mahlzeit erkennen
+        val countsByName = ingredients.groupingBy { it.name.trim().lowercase() }.eachCount()
+        countsByName.filter { it.value > 1 }.forEach { (lowerName, count) ->
+            val display = ingredients.first { it.name.trim().lowercase() == lowerName }.name
+            warnings.add(
+                "Doppelte Zutat: „$display“ ist ${count}× in dieser Mahlzeit enthalten. Falls das ein Versehen war, entferne bitte den doppelten Eintrag."
+            )
+        }
+
+        return warnings.distinct()
+    }
+
+    /**
+     * Erkennt potenziell doppelt eingetragene Mahlzeiten am selben Tag.
+     */
+    fun checkDuplicateMeal(
+        existingMealId: Long,
+        newTitle: String,
+        newMealType: MealType,
+        newCalories: Double,
+        existingMealsSameDay: List<MealWithIngredients>
+    ): String? {
+        val normalizedTitle = newTitle.trim().lowercase()
+        val match = existingMealsSameDay.firstOrNull { m ->
+            if (existingMealId != 0L && m.meal.id == existingMealId) return@firstOrNull false
+            val sameType = m.meal.mealTypeEnum() == newMealType
+            val sameTitle = normalizedTitle.isNotBlank() && m.meal.title.trim().lowercase() == normalizedTitle
+            val similarKcal = newCalories > 20.0 && abs(m.totalNutrients.calories - newCalories) <= maxOf(15.0, newCalories * 0.05)
+            sameType && (sameTitle || (similarKcal && m.ingredients.isNotEmpty()))
+        }
+        return match?.let {
+            "Möglicher Doppeleintrag: „${it.meal.title}“ (${it.totalNutrients.calories.roundToInt()} kcal) wurde heute bereits bei ${newMealType.label} eingetragen."
+        }
+    }
+
+    /**
+     * Berechnet die transparente „Ehrlichkeit & Genauigkeit“-Auswertung für Tag, Woche oder Monat.
+     */
+    fun evaluateHonestyMetrics(meals: List<MealWithIngredients>): HonestyMetrics {
+        if (meals.isEmpty()) {
+            return HonestyMetrics(
+                totalMeals = 0,
+                exactDatabaseOrBarcodeMeals = 0,
+                barcodeMeals = 0,
+                recipeMeals = 0,
+                photoMeals = 0,
+                customOrEditedMeals = 0,
+                exactPercent = 100,
+                summaryText = "Noch keine Mahlzeiten erfasst. Alle Einträge werden strikt aus ihren echten Einzelzutaten berechnet.",
+                shortSummaryText = "Noch keine Einträge."
+            )
+        }
+
+        var exact = 0
+        var barcode = 0
+        var recipe = 0
+        var photo = 0
+        var customOrEdited = 0
+
+        for (m in meals) {
+            when (m.meal.sourceEnum()) {
+                MealSource.BARCODE -> barcode++
+                MealSource.RECIPE -> recipe++
+                MealSource.PHOTO -> photo++
+                MealSource.MANUAL -> Unit
+            }
+            val hasCustomIngredient = m.ingredients.any { !it.fromDatabase }
+            val hasIntegrityNote = !m.meal.integrityNote.isNullOrBlank()
+            val hasPortionWarning = m.ingredients.any {
+                checkIngredientPortion(it.name, it.grams, it.per100gProfile()).isNotEmpty()
+            }
+            if (hasCustomIngredient || hasIntegrityNote || hasPortionWarning) {
+                customOrEdited++
+            } else {
+                exact++
+            }
+        }
+
+        val total = meals.size
+        val percent = ((exact.toDouble() / total) * 100.0).roundToInt().coerceIn(0, 100)
+        val details = buildList {
+            add("$exact von $total Mahlzeiten basieren komplett auf geprüften Datenbank-, Rezept- oder Barcode-Zutaten ($percent %).")
+            if (barcode > 0) add("$barcode× Barcode")
+            if (recipe > 0) add("$recipe× Eigenes Rezept")
+            if (photo > 0) add("$photo× Foto-Assistent")
+            if (customOrEdited > 0) add("$customOrEdited× eigene Zutat oder Hinweis zur Prüfung")
+        }
+        val summaryText = if (details.size > 1) {
+            "${details.first()} (${details.drop(1).joinToString(" · ")})"
+        } else {
+            details.first()
+        }
+        val shortSummaryText = "$percent % exakt ($exact/$total geprüft, $customOrEdited manuell/Hinweis)"
+
+        return HonestyMetrics(
+            totalMeals = total,
+            exactDatabaseOrBarcodeMeals = exact,
+            barcodeMeals = barcode,
+            recipeMeals = recipe,
+            photoMeals = photo,
+            customOrEditedMeals = customOrEdited,
+            exactPercent = percent,
+            summaryText = summaryText,
+            shortSummaryText = shortSummaryText
+        )
     }
 }

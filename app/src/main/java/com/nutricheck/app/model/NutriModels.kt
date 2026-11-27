@@ -10,6 +10,7 @@ enum class MealType(val label: String, val sortOrder: Int) {
 enum class MealSource(val label: String) {
     PHOTO("Foto"),
     BARCODE("Barcode"),
+    RECIPE("Rezept"),
     MANUAL("Eingabe")
 }
 
@@ -43,6 +44,7 @@ data class NutrientProfile(
     val vitaminC: Double = 0.0,
     val vitaminD: Double = 0.0,
     val vitaminB12: Double = 0.0,
+    val folate: Double = 0.0, // µg (DGE-Richtwert: 300 µg/Tag)
     val iron: Double = 0.0,
     val calcium: Double = 0.0,
     val magnesium: Double = 0.0,
@@ -60,6 +62,7 @@ data class NutrientProfile(
         vitaminC = vitaminC + other.vitaminC,
         vitaminD = vitaminD + other.vitaminD,
         vitaminB12 = vitaminB12 + other.vitaminB12,
+        folate = folate + other.folate,
         iron = iron + other.iron,
         calcium = calcium + other.calcium,
         magnesium = magnesium + other.magnesium,
@@ -80,6 +83,7 @@ data class NutrientProfile(
             vitaminC = vitaminC * factor,
             vitaminD = vitaminD * factor,
             vitaminB12 = vitaminB12 * factor,
+            folate = folate * factor,
             iron = iron * factor,
             calcium = calcium * factor,
             magnesium = magnesium * factor,
@@ -101,6 +105,7 @@ data class NutrientProfile(
             vitaminC = vitaminC / divisor,
             vitaminD = vitaminD / divisor,
             vitaminB12 = vitaminB12 / divisor,
+            folate = folate / divisor,
             iron = iron / divisor,
             calcium = calcium / divisor,
             magnesium = magnesium / divisor,
@@ -128,16 +133,44 @@ data class NutrientEvaluation(
     val hint: String
 )
 
+data class FoodRecommendation(
+    val foodName: String,
+    val recommendedGrams: Int,
+    val nutrientGain: Double,
+    val unit: String
+)
+
+data class NutrientFoodSuggestion(
+    val nutrientKey: String,
+    val nutrientLabel: String,
+    val missingAmount: Double,
+    val unit: String,
+    val recommendations: List<FoodRecommendation>
+)
+
 data class OptimalReport(
     val score: Int,
     val overallStatus: NutrientStatus,
     val evaluations: List<NutrientEvaluation>,
-    val tips: List<String>
+    val tips: List<String>,
+    val foodSuggestions: List<NutrientFoodSuggestion> = emptyList()
 )
 
 data class DailyTargets(
     val nutrients: NutrientProfile,
     val waterMl: Int
+)
+
+data class HonestyMetrics(
+    val totalMeals: Int,
+    val exactDatabaseOrBarcodeMeals: Int,
+    val barcodeMeals: Int,
+    val recipeMeals: Int,
+    val photoMeals: Int,
+    val customOrEditedMeals: Int,
+    val exactPercent: Int,
+    val summaryText: String,
+    val shortSummaryText: String
 )
 
 data class DraftIngredient(

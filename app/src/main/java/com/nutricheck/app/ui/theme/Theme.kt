@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.nutricheck.app.model.NutrientStatus
 
@@ -15,6 +17,8 @@ val WarningAmber = Color(0xFFA66300)
 val WarningAmberBg = Color(0xFFFFF3DC)
 val CriticalRed = Color(0xFFB3261E)
 val CriticalRedBg = Color(0xFFFDE8E7)
+
+val LocalHighContrast = staticCompositionLocalOf { false }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF146C43),
@@ -54,22 +58,89 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF690005)
 )
 
+// Extra hoher Kontrast (WCAG AAA >= 7:1 für sehbehinderte Menschen)
+private val HighContrastLightColors = lightColorScheme(
+    primary = Color(0xFF004D26),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFC8F7DD),
+    onPrimaryContainer = Color.Black,
+    secondary = Color(0xFF003875),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCCE2FF),
+    onSecondaryContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFECECEC),
+    onSurfaceVariant = Color(0xFF111111),
+    outline = Color.Black,
+    error = Color(0xFF8C0009),
+    onError = Color.White
+)
+
+private val HighContrastDarkColors = darkColorScheme(
+    primary = Color(0xFF8CFFBE),
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF004D26),
+    onPrimaryContainer = Color.White,
+    secondary = Color(0xFF99CCFF),
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF003875),
+    onSecondaryContainer = Color.White,
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color(0xFF0E0E0E),
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF1C1C1C),
+    onSurfaceVariant = Color(0xFFF0F0F0),
+    outline = Color.White,
+    error = Color(0xFFFF9E99),
+    onError = Color.Black
+)
+
 @Composable
-fun statusColor(status: NutrientStatus): Color = when (status) {
-    NutrientStatus.OPTIMAL -> if (isSystemInDarkTheme()) Color(0xFF7AD9A6) else OptimalGreen
-    NutrientStatus.SLIGHTLY_LOW, NutrientStatus.SLIGHTLY_HIGH ->
-        if (isSystemInDarkTheme()) Color(0xFFFFCA6B) else WarningAmber
-    NutrientStatus.CRITICAL_LOW, NutrientStatus.CRITICAL_HIGH ->
-        if (isSystemInDarkTheme()) Color(0xFFFF8A80) else CriticalRed
+fun statusColor(status: NutrientStatus): Color {
+    val dark = isSystemInDarkTheme()
+    val hc = LocalHighContrast.current
+    return when (status) {
+        NutrientStatus.OPTIMAL -> when {
+            hc && dark -> Color(0xFF8CFFBE)
+            hc && !dark -> Color(0xFF004D26)
+            dark -> Color(0xFF7AD9A6)
+            else -> OptimalGreen
+        }
+        NutrientStatus.SLIGHTLY_LOW, NutrientStatus.SLIGHTLY_HIGH -> when {
+            hc && dark -> Color(0xFFFFE066)
+            hc && !dark -> Color(0xFF7A4400)
+            dark -> Color(0xFFFFCA6B)
+            else -> WarningAmber
+        }
+        NutrientStatus.CRITICAL_LOW, NutrientStatus.CRITICAL_HIGH -> when {
+            hc && dark -> Color(0xFFFF8580)
+            hc && !dark -> Color(0xFF8C0009)
+            dark -> Color(0xFFFF8A80)
+            else -> CriticalRed
+        }
+    }
 }
 
 @Composable
 fun NutriCheckTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    highContrast: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content
-    )
+    val scheme = when {
+        highContrast && darkTheme -> HighContrastDarkColors
+        highContrast && !darkTheme -> HighContrastLightColors
+        darkTheme -> DarkColors
+        else -> LightColors
+    }
+    CompositionLocalProvider(LocalHighContrast provides highContrast) {
+        MaterialTheme(
+            colorScheme = scheme,
+            content = content
+        )
+    }
 }

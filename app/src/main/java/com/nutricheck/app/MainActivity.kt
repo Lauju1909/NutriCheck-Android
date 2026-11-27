@@ -19,12 +19,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -35,12 +41,14 @@ import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealSource
 import com.nutricheck.app.model.MealType
 import com.nutricheck.app.ui.NutriViewModel
+import com.nutricheck.app.ui.SpeechHelper
 import com.nutricheck.app.ui.screens.AddHubScreen
 import com.nutricheck.app.ui.screens.AnalysisScreen
 import com.nutricheck.app.ui.screens.BarcodeScannerScreen
 import com.nutricheck.app.ui.screens.DishWizardScreen
 import com.nutricheck.app.ui.screens.MealEditorScreen
 import com.nutricheck.app.ui.screens.ProfileScreen
+import com.nutricheck.app.ui.screens.RecipesScreen
 import com.nutricheck.app.ui.screens.TodayScreen
 import com.nutricheck.app.ui.theme.NutriCheckTheme
 
@@ -49,9 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NutriCheckTheme {
-                NutriCheckApp()
-            }
+            NutriCheckAppRoot()
         }
     }
 }
@@ -64,19 +70,37 @@ private object Routes {
     const val WIZARD = "wizard"
     const val EDITOR = "editor"
     const val BARCODE = "barcode"
+    const val RECIPES = "recipes"
+}
+
+@Composable
+fun NutriCheckAppRoot(vm: NutriViewModel = viewModel()) {
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    NutriCheckTheme(highContrast = profile.highContrast) {
+        NutriCheckApp(vm = vm)
+    }
 }
 
 @Composable
 fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val speechHelper = remember { SpeechHelper(context) }
+    val isSpeaking by speechHelper.isSpeaking.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) {
+        onDispose { speechHelper.shutdown() }
+    }
+
     val selectedDate by vm.selectedDate.collectAsStateWithLifecycle()
     val todaySummary by vm.todaySummary.collectAsStateWithLifecycle()
-    val weekSummaries by vm.weekSummaries.collectAsStateWithLifecycle()
-    val monthSummaries by vm.monthSummaries.collectAsStateWithLifecycle()
+    val weekBundle by vm.weekBundle.collectAsStateWithLifecycle()
+    val monthBundle by vm.monthBundle.collectAsStateWithLifecycle()
     val targets by vm.dailyTargets.collectAsStateWithLifecycle()
     val meals by vm.mealsForSelectedDate.collectAsStateWithLifecycle()
+    val latestMealsByType by vm.latestMealsByType.collectAsStateWithLifecycle()
+    val recipes by vm.recipes.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val catalog by vm.catalog.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
@@ -101,7 +125,12 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
     val showBottomBar = currentRoute in setOf(Routes.TODAY, Routes.ANALYSIS, Routes.ADD, Routes.PROFILE)
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+        },
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
@@ -109,25 +138,37 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         selected = currentRoute == Routes.TODAY,
                         onClick = { navController.navigate(Routes.TODAY) { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text("Heute") }
+                        label = { Text("Heute") },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (currentRoute == Routes.TODAY) "Aktiv" else "Nicht aktiv"
+                        }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.ANALYSIS,
                         onClick = { navController.navigate(Routes.ANALYSIS) { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-                        label = { Text("Analyse") }
+                        label = { Text("Analyse") },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (currentRoute == Routes.ANALYSIS) "Aktiv" else "Nicht aktiv"
+                        }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.ADD,
                         onClick = { navController.navigate(Routes.ADD) { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.AddCircle, contentDescription = null) },
-                        label = { Text("Erfassen") }
+                        label = { Text("Erfassen") },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (currentRoute == Routes.ADD) "Aktiv" else "Nicht aktiv"
+                        }
                     )
                     NavigationBarItem(
                         selected = currentRoute == Routes.PROFILE,
                         onClick = { navController.navigate(Routes.PROFILE) { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Person, contentDescription = null) },
-                        label = { Text("Profil") }
+                        label = { Text("Profil") },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (currentRoute == Routes.PROFILE) "Aktiv" else "Nicht aktiv"
+                        }
                     )
                 }
             }
@@ -141,13 +182,31 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         summary = todaySummary,
                         targets = targets,
                         meals = meals,
+                        latestMealsByType = latestMealsByType,
+                        isSpeakingStatus = isSpeaking,
+                        simpleLanguage = profile.simpleLanguage,
                         onPreviousDay = { vm.shiftDate(-1) },
                         onNextDay = { vm.shiftDate(1) },
                         onSelectToday = { vm.selectDate(java.time.LocalDate.now()) },
+                        onToggleSpeakDailyStatus = {
+                            if (isSpeaking) {
+                                speechHelper.stop()
+                            } else {
+                                speechHelper.speak(vm.buildSpokenDailyStatus())
+                            }
+                        },
                         onAddWater = { vm.addWater(it) },
                         onAddMealForType = { type ->
                             pendingMealType = type
                             navController.navigate(Routes.ADD)
+                        },
+                        onCopyLastMealForType = { lastMeal, type ->
+                            pendingMealType = type
+                            vm.copyMealIntoDraft(lastMeal, type)
+                            navController.navigate(Routes.EDITOR)
+                        },
+                        onOpenRecipes = {
+                            navController.navigate(Routes.RECIPES)
                         },
                         onEditMeal = { mealId ->
                             vm.loadMealForEditing(mealId) {
@@ -162,9 +221,11 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                 composable(Routes.ANALYSIS) {
                     AnalysisScreen(
                         todaySummary = todaySummary,
-                        weekSummaries = weekSummaries,
-                        monthSummaries = monthSummaries,
+                        weekBundle = weekBundle,
+                        monthBundle = monthBundle,
                         targets = targets,
+                        catalog = catalog,
+                        simpleLanguage = profile.simpleLanguage,
                         onSelectDateFromCalendar = { date ->
                             vm.selectDate(date)
                             navController.navigate(Routes.TODAY)
@@ -175,6 +236,8 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                 composable(Routes.ADD) {
                     AddHubScreen(
                         defaultMealType = pendingMealType,
+                        lastMealForType = latestMealsByType[pendingMealType],
+                        recipeCount = recipes.size,
                         onPhotoCaptured = { uri, savedPath ->
                             wizardPhotoPath = savedPath
                             vm.analyzePhoto(uri)
@@ -187,10 +250,41 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                             wizardPhotoPath = null
                             navController.navigate(Routes.WIZARD)
                         },
+                        onOpenRecipes = {
+                            navController.navigate(Routes.RECIPES)
+                        },
+                        onCopyLastMeal = { lastMeal ->
+                            vm.copyMealIntoDraft(lastMeal, pendingMealType)
+                            navController.navigate(Routes.EDITOR)
+                        },
                         onOpenManualEditor = {
                             vm.startNewDraft(mealType = pendingMealType, source = MealSource.MANUAL)
                             navController.navigate(Routes.EDITOR)
                         }
+                    )
+                }
+
+                composable(Routes.RECIPES) {
+                    RecipesScreen(
+                        recipes = recipes,
+                        targetMealType = pendingMealType,
+                        onBack = { navController.popBackStack() },
+                        onCreateNewRecipeViaEditor = {
+                            vm.startNewDraft(mealType = pendingMealType, source = MealSource.MANUAL)
+                            navController.navigate(Routes.EDITOR)
+                        },
+                        onQuickLogRecipe = { recipe, portionFactor ->
+                            vm.logRecipeDirectly(recipe, portionFactor, pendingMealType) {
+                                navController.navigate(Routes.TODAY) {
+                                    popUpTo(Routes.TODAY) { inclusive = true }
+                                }
+                            }
+                        },
+                        onOpenRecipeInEditor = { recipe, portionFactor ->
+                            vm.loadRecipeIntoDraft(recipe, portionFactor, pendingMealType)
+                            navController.navigate(Routes.EDITOR)
+                        },
+                        onDeleteRecipe = { vm.deleteRecipe(it) }
                     )
                 }
 
@@ -218,28 +312,28 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                 composable(Routes.BARCODE) {
                     BarcodeScannerScreen(
                         onBack = { navController.popBackStack() },
-                        onBarcodeDetected = { code ->
-                            vm.lookupBarcode(code) { item ->
-                                if (item != null) {
-                                    vm.startNewDraft(
-                                        mealType = pendingMealType,
-                                        source = MealSource.BARCODE,
-                                        title = item.name,
-                                        ingredients = listOf(
-                                            DraftIngredient(
-                                                name = item.name,
-                                                grams = item.defaultPortionGrams,
-                                                per100g = item.per100gProfile(),
-                                                fromDatabase = true
-                                            )
-                                        )
+                        onLookupBarcode = { code, cb ->
+                            vm.lookupBarcode(code, cb)
+                        },
+                        onSupplementFiber = { item, fiber, cb ->
+                            vm.updateScannedProductFiber(item, fiber, cb)
+                        },
+                        onConfirmProduct = { item ->
+                            vm.startNewDraft(
+                                mealType = pendingMealType,
+                                source = MealSource.BARCODE,
+                                title = item.name,
+                                ingredients = listOf(
+                                    DraftIngredient(
+                                        name = item.name,
+                                        grams = item.defaultPortionGrams,
+                                        per100g = item.per100gProfile(),
+                                        fromDatabase = true
                                     )
-                                    navController.navigate(Routes.EDITOR) {
-                                        popUpTo(Routes.BARCODE) { inclusive = true }
-                                    }
-                                } else {
-                                    navController.popBackStack()
-                                }
+                                )
+                            )
+                            navController.navigate(Routes.EDITOR) {
+                                popUpTo(Routes.BARCODE) { inclusive = true }
                             }
                         }
                     )
@@ -259,6 +353,7 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         onUpdateGrams = { id, g -> vm.updateIngredientGrams(id, g) },
                         onRemoveIngredient = { vm.removeIngredientFromDraft(it) },
                         onSearchOnline = { vm.searchOnline(it) },
+                        onSaveAsRecipe = { name, servings -> vm.saveDraftAsRecipe(name, servings) },
                         onSave = {
                             vm.saveCurrentDraft {
                                 navController.navigate(Routes.TODAY) {
@@ -274,7 +369,10 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         profile = profile,
                         targets = targets,
                         onSaveProfile = { vm.saveProfile(it) },
-                        onExportBackup = { cb -> vm.exportBackup(cb) }
+                        onExportBackup = { cb -> vm.exportBackup(cb) },
+                        onImportBackup = { raw, replace, cb -> vm.importBackup(raw, replace, cb) },
+                        onExportDoctorCsv = { cb -> vm.exportDoctorCsv(cb) },
+                        onAnnounce = { vm.announce(it) }
                     )
                 }
             }
