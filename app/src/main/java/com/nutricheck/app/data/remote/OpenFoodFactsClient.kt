@@ -166,25 +166,37 @@ data class GeminiEndpoint(
 )
 
 object GeminiEndpointResolver {
+    // Aktuelle 2026er Flash-Modelle (beste Qualität + hohe Free-Limits) zuerst
     val preferredModels: List<String> = listOf(
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash"
+        "gemini-4-hydrogen",
+        "gemini-2.5-flash-lite"
     )
+
+    @Volatile
+    private var cachedWorkingKeyHash: Int = 0
+    @Volatile
+    private var cachedWorkingEndpoint: GeminiEndpoint? = null
+
+    fun rememberWorking(apiKey: String, endpoint: GeminiEndpoint) {
+        cachedWorkingKeyHash = apiKey.trim().hashCode()
+        cachedWorkingEndpoint = endpoint
+    }
 
     fun resolveEndpoints(apiKey: String): List<GeminiEndpoint> {
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return emptyList()
         val encodedKey = URLEncoder.encode(trimmed, "UTF-8")
-        return if (trimmed.startsWith("AQ.")) {
+        val baseList = if (trimmed.startsWith("AQ.")) {
             // AQ.-Keys: zuerst Vertex AI Express Mode, dann AI Studio als Fallback
-            listOf(
-                GeminiEndpoint("gemini-2.5-flash", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$encodedKey"),
-                GeminiEndpoint("gemini-2.5-flash-lite", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey"),
-                GeminiEndpoint("gemini-2.0-flash", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$encodedKey"),
-                GeminiEndpoint("gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey"),
-                GeminiEndpoint("gemini-2.5-flash-lite", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey")
-            )
+            preferredModels.map { m ->
+                GeminiEndpoint(m, "https://aiplatform.googleapis.com/v1/publishers/google/models/$m:generateContent?key=$encodedKey")
+            } + preferredModels.take(4).map { m ->
+                GeminiEndpoint(m, "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$encodedKey")
+            }
         } else {
             preferredModels.map { m ->
                 GeminiEndpoint(
@@ -192,6 +204,12 @@ object GeminiEndpointResolver {
                     url = "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$encodedKey"
                 )
             }
+        }
+        val cached = cachedWorkingEndpoint
+        return if (cached != null && cachedWorkingKeyHash == trimmed.hashCode()) {
+            listOf(cached) + baseList.filterNot { it.url == cached.url }
+        } else {
+            baseList
         }
     }
 }
@@ -306,6 +324,37 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }
     }
 
+    private fun discoverDynamicAiStudioEndpoints(apiKey: String): List<GeminiEndpoint> = runCatching {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val req = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey")
+            .header("x-goog-api-key", apiKey)
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            val arr = JSONObject(resp.body?.string() ?: return@use emptyList()).optJSONArray("models")
+                ?: return@use emptyList()
+            val candidates = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                if (!methods.contains("generateContent")) continue
+                val name = obj.optString("name").removePrefix("models/").trim()
+                if (name.contains("gemini", ignoreCase = true) && !name.contains("embedding", ignoreCase = true)) {
+                    candidates.add(name)
+                }
+            }
+            // Flash-Modelle bevorzugen, neueste zuerst
+            val sorted = candidates.sortedByDescending { n ->
+                val isFlash = if (n.contains("flash", ignoreCase = true)) 1 else 0
+                "$isFlash-$n"
+            }.take(4)
+            sorted.map { m ->
+                GeminiEndpoint(m, "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$encodedKey")
+            }
+        }
+    }.getOrDefault(emptyList())
+
     suspend fun testApiKey(apiKey: String): String = withContext(Dispatchers.IO) {
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return@withContext "Bitte zuerst einen API-Key eintragen."
@@ -320,7 +369,10 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }.toString()
 
         var lastErr = "Keine Verbindung zur KI möglich."
-        for (ep in endpoints) {
+        val allToTry = endpoints + discoverDynamicAiStudioEndpoints(trimmed).filter { dyn ->
+            endpoints.none { it.url == dyn.url }
+        }
+        for (ep in allToTry) {
             try {
                 val req = Request.Builder()
                     .url(ep.url)
@@ -330,12 +382,13 @@ class PhotoFoodAnalyzer(private val context: Context) {
                 httpClient.newCall(req).execute().use { resp ->
                     val respText = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) {
+                        GeminiEndpointResolver.rememberWorking(trimmed, ep)
                         return@withContext "✓ Verbindung erfolgreich! Aktives KI-Modell: ${ep.modelName}"
                     }
                     val detail = runCatching {
                         JSONObject(respText).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("").take(120)
-                    lastErr = "Fehler HTTP ${resp.code}${if (detail.isNotBlank()) ": $detail" else ""}"
+                    lastErr = "Fehler HTTP ${resp.code} (${ep.modelName})${if (detail.isNotBlank()) ": $detail" else ""}"
                 }
             } catch (e: Exception) {
                 lastErr = "Netzwerkfehler: ${e.localizedMessage ?: "Keine Internetverbindung"}"
@@ -409,7 +462,10 @@ class PhotoFoodAnalyzer(private val context: Context) {
         val payload = bodyJson.toString()
 
         var lastError: String? = null
-        for (ep in endpoints) {
+        val allToTry = endpoints + discoverDynamicAiStudioEndpoints(apiKey).filter { dyn ->
+            endpoints.none { it.url == dyn.url }
+        }
+        for (ep in allToTry) {
             try {
                 val req = Request.Builder()
                     .url(ep.url)
@@ -421,7 +477,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
                         lastError = when (resp.code) {
                             401, 403 -> "API-Key ungültig oder ohne Berechtigung (HTTP ${resp.code}) – Offline-Erkennung genutzt."
                             429 -> "KI-Tageslimit vorübergehend erreicht (HTTP 429) – Offline-Erkennung genutzt."
-                            else -> "KI-Antwort fehlgeschlagen (HTTP ${resp.code}) – Offline-Erkennung genutzt."
+                            else -> "KI-Antwort fehlgeschlagen (HTTP ${resp.code}, ${ep.modelName}) – Offline-Erkennung genutzt."
                         }
                         return@use
                     }
@@ -434,6 +490,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
                         ?.optString("text")
                         ?.trim()
                     if (!text.isNullOrBlank()) {
+                        GeminiEndpointResolver.rememberWorking(apiKey, ep)
                         return@withContext Triple(ep.modelName, text, null)
                     }
                 }

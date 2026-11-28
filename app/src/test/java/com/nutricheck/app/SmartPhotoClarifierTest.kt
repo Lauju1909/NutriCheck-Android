@@ -76,15 +76,15 @@ class SmartPhotoClarifierTest {
     @Test
     fun endpointResolverRoutesAqKeysToVertexAiExpressAndAizaToAiStudio() {
         val aqUrls = GeminiEndpointResolver.resolveEndpoints("AQ.test_key_123")
-        assertTrue(aqUrls.size >= 3)
-        assertEquals("gemini-2.5-flash", aqUrls[0].modelName)
-        assertEquals("gemini-2.5-flash-lite", aqUrls[1].modelName)
-        assertTrue(aqUrls[0].url.startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash"))
-        assertTrue(aqUrls.any { it.url.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash") })
+        assertTrue(aqUrls.size >= 6)
+        assertEquals("gemini-3.8-flash", aqUrls[0].modelName)
+        assertEquals("gemini-3.5-flash-lite", aqUrls[1].modelName)
+        assertTrue(aqUrls[0].url.startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash"))
+        assertTrue(aqUrls.any { it.url.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash") })
 
         val aizaUrls = GeminiEndpointResolver.resolveEndpoints("AIzaTestKey123")
-        assertEquals(3, aizaUrls.size)
-        assertTrue(aizaUrls[0].url.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash"))
+        assertTrue(aizaUrls.size >= 5)
+        assertTrue(aizaUrls[0].url.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash"))
         assertTrue(GeminiEndpointResolver.resolveEndpoints("   ").isEmpty())
     }
 }
