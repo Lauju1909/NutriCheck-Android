@@ -1,6 +1,9 @@
 package com.nutricheck.app
 
 import com.nutricheck.app.data.FoodCatalogSeed
+import com.nutricheck.app.data.local.MealEntryEntity
+import com.nutricheck.app.data.local.MealIngredientEntity
+import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.data.local.UserProfileEntity
 import com.nutricheck.app.domain.GeminiExtrasParser
 import com.nutricheck.app.domain.GeminiPhotoParser
@@ -105,5 +108,34 @@ class GeminiExtrasParserTest {
         assertNotNull("Auch unbekannte Speisen dürfen nicht verschluckt werden", parsed.recognizedIngredients.first().matchedCatalogItem)
         val plan = SmartPhotoClarifier.buildPlan(emptyList(), emptyList(), parsed, FoodCatalogSeed.items)
         assertEquals(1, plan.recognizedItems.count { it.isCertain && it.catalogItem != null })
+    }
+
+    @Test
+    fun honestSwapFactCheckerOnlyFlagsActuallyImprovableFoodsAndNotLeanHam() {
+        val leanHam = FoodCatalogSeed.items.first { it.name == "Kochschinken (mager)" }
+        val salami = FoodCatalogSeed.items.first { it.name == "Salami" }
+
+        fun toMeal(item: com.nutricheck.app.data.local.FoodCatalogEntity) = MealWithIngredients(
+            meal = MealEntryEntity(id = 1, date = "2026-11-28", title = item.name),
+            ingredients = listOf(
+                MealIngredientEntity(
+                    mealId = 1, name = item.name, grams = 40.0, fromDatabase = true,
+                    calPer100g = item.calPer100g, proteinPer100g = item.proteinPer100g,
+                    carbsPer100g = item.carbsPer100g, fatPer100g = item.fatPer100g,
+                    satFatPer100g = item.satFatPer100g, fiberPer100g = item.fiberPer100g,
+                    sugarPer100g = item.sugarPer100g, saltPer100g = item.saltPer100g,
+                    vitCPer100g = 0.0, vitDPer100g = 0.0, vitB12Per100g = 0.0,
+                    folatePer100g = 0.0, ironPer100g = 0.0, calciumPer100g = 0.0,
+                    magnesiumPer100g = 0.0, potassiumPer100g = 0.0
+                )
+            )
+        )
+
+        val leanSwaps = GeminiExtrasParser.findVerifiedBetterSwaps(listOf(toMeal(leanHam)), FoodCatalogSeed.items)
+        assertTrue("Magerer Kochschinken darf nicht unnötig kritisiert werden", leanSwaps.isEmpty())
+
+        val salamiSwaps = GeminiExtrasParser.findVerifiedBetterSwaps(listOf(toMeal(salami)), FoodCatalogSeed.items)
+        assertEquals(1, salamiSwaps.size)
+        assertEquals("Kochschinken (mager)", salamiSwaps.first().betterName)
     }
 }

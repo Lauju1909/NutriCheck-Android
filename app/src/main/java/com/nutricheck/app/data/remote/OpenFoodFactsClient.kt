@@ -12,6 +12,7 @@ import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.nutricheck.app.data.FoodCatalogSeed
 import com.nutricheck.app.data.local.FoodCatalogEntity
+import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
 import com.nutricheck.app.domain.FoodLabelMapper
@@ -512,6 +513,54 @@ class PhotoFoodAnalyzer(private val context: Context) {
             }
         }
         null
+    }
+
+    suspend fun generateHonestDailyEvaluation(
+        meals: List<MealWithIngredients>,
+        totals: NutrientProfile,
+        waterMl: Int,
+        targets: DailyTargets,
+        report: OptimalReport,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean,
+        apiKey: String,
+        dietaryPreferences: String = ""
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
+        val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
+        val verifiedSwaps = GeminiExtrasParser.findVerifiedBetterSwaps(meals, effectiveCatalog)
+        val trimmed = apiKey.trim()
+        if (trimmed.isNotBlank()) {
+            val prompt = GeminiExtrasParser.buildHonestEvaluationPrompt(
+                meals = meals,
+                totals = totals,
+                waterMl = waterMl,
+                targets = targets,
+                report = report,
+                verifiedSwaps = verifiedSwaps,
+                simpleLanguage = simpleLanguage,
+                dietaryPreferences = dietaryPreferences
+            )
+            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false)
+            if (!text.isNullOrBlank()) {
+                return@withContext text.replace("**", "").trim() to model
+            }
+        }
+        // Faktenbasierter Offline-Fallback (erfindet ebenfalls nichts!)
+        val offlineText = buildString {
+            append("Dein heutiger Optimal-Score liegt bei ${report.score} Prozent. ")
+            if (meals.isEmpty()) {
+                append("Trage zuerst deine Mahlzeiten ein, damit ich sie ehrlich auswerten kann.")
+            } else if (verifiedSwaps.isNotEmpty()) {
+                append("Geprüfte Verbesserungen mit nachweislich besseren Werten: ")
+                append(verifiedSwaps.take(2).joinToString(" ") {
+                    "Statt ${it.eatenName} bringt ${it.betterName} bessere Werte (${it.proof})."
+                })
+            } else {
+                append("Bei deinen heute gegessenen Zutaten gibt es keinen offensichtlich besseren Tausch – gute Auswahl! ")
+                report.tips.firstOrNull()?.let { append(it) }
+            }
+        }
+        offlineText to null
     }
 
     suspend fun generateDailyCoachTip(

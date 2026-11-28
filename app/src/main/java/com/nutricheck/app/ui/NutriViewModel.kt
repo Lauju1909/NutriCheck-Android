@@ -804,6 +804,27 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestHonestDailyEvaluation(onResult: (String, String?) -> Unit) {
+        viewModelScope.launch {
+            val freshProfile = repository.getProfileOnce()
+            val summary = todaySummary.value
+            val targets = dailyTargets.value
+            val meals = mealsForSelectedDate.value
+            val (text, model) = photoAnalyzer.generateHonestDailyEvaluation(
+                meals = meals,
+                totals = summary.totals,
+                waterMl = summary.waterMl,
+                targets = targets,
+                report = summary.report,
+                catalog = catalog.value,
+                simpleLanguage = freshProfile.simpleLanguage,
+                apiKey = freshProfile.geminiApiKey,
+                dietaryPreferences = _dietaryPreferences.value
+            )
+            onResult(text, model)
+        }
+    }
+
     fun requestDailyCoachTip(onResult: (String, String?) -> Unit) {
         viewModelScope.launch {
             val freshProfile = repository.getProfileOnce()

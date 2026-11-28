@@ -1,6 +1,7 @@
 package com.nutricheck.app.domain
 
 import com.nutricheck.app.data.local.FoodCatalogEntity
+import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.model.DailyTargets
 import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealType
@@ -8,6 +9,12 @@ import com.nutricheck.app.model.NutrientProfile
 import com.nutricheck.app.model.OptimalReport
 import org.json.JSONObject
 import kotlin.math.roundToInt
+
+data class VerifiedSwapFact(
+    val eatenName: String,
+    val betterName: String,
+    val proof: String
+)
 
 data class NutritionLabelScanResult(
     val productName: String,
@@ -76,6 +83,116 @@ Regeln:
 - Nutze kcal (nicht kJ) für "calories". Falls nur kJ sichtbar ist, teile durch 4.184.
 - Falls ein Wert (z. B. Ballaststoffe) nicht auf der Tabelle steht, gib 0 an.
 """
+
+    /**
+     * Prüft deterministisch gegen echte Datenbankwerte, ob es für heute gegessene Zutaten
+     * nachweislich bessere Alternativen gibt – damit die KI niemals Verbesserungen erfindet!
+     */
+    fun findVerifiedBetterSwaps(
+        meals: List<MealWithIngredients>,
+        catalog: List<FoodCatalogEntity>
+    ): List<VerifiedSwapFact> {
+        val byName = catalog.associateBy { it.name }
+        val eatenNames = meals.flatMap { it.ingredients }.map { it.name }.distinct()
+        val swaps = mutableListOf<VerifiedSwapFact>()
+
+        val swapPairs = listOf(
+            Triple("Weizennudeln (gekocht)", "Vollkornnudeln (gekocht)", "Ballaststoffe"),
+            Triple("Suppennudeln (Weizen, gekocht)", "Vollkornnudeln (gekocht)", "Ballaststoffe"),
+            Triple("Weißer Reis (gekocht)", "Naturreis / Vollkornreis (gekocht)", "Ballaststoffe"),
+            Triple("Weißbrot / Weizenbrötchen", "Vollkornbrot (Roggen)", "Ballaststoffe"),
+            Triple("Toastbrot (Weizen)", "Vollkorntoast", "Ballaststoffe"),
+            Triple("Tortilla-Wrap (Weizen)", "Tortilla-Wrap (Vollkorn)", "Ballaststoffe"),
+            Triple("Pizzateig (Weizen, gebacken)", "Pizzateig (Vollkorn, gebacken)", "Ballaststoffe"),
+            Triple("Salami", "Kochschinken (mager)", "Fett & Salz"),
+            Triple("Schinken / Aufschnitt", "Kochschinken (mager)", "Fett"),
+            Triple("Sahnesoße / Rahmsoße", "Tomatensoße (hausgemacht)", "gesättigte Fette & Kalorien"),
+            Triple("Vollmilchschokolade", "Zartbitterschokolade (70 %)", "weniger Zucker & mehr Ballaststoffe"),
+            Triple("Cola / Limonade (gezuckert)", "Apfelsaftschorle (50/50)", "weniger Zucker")
+        )
+
+        for ((fromName, toName, metric) in swapPairs) {
+            if (eatenNames.any { it.equals(fromName, ignoreCase = true) }) {
+                val fromItem = byName[fromName] ?: continue
+                val toItem = byName[toName] ?: continue
+                val proof = when (metric) {
+                    "Ballaststoffe" -> "${OptimalCheckEngine.formatVal(fromItem.fiberPer100g)} g → ${OptimalCheckEngine.formatVal(toItem.fiberPer100g)} g Ballaststoffe pro 100 g"
+                    "Fett & Salz" -> "${OptimalCheckEngine.formatVal(fromItem.fatPer100g)} g Fett / ${OptimalCheckEngine.formatVal(fromItem.saltPer100g)} g Salz → ${OptimalCheckEngine.formatVal(toItem.fatPer100g)} g Fett / ${OptimalCheckEngine.formatVal(toItem.saltPer100g)} g Salz pro 100 g"
+                    "Fett" -> "${OptimalCheckEngine.formatVal(fromItem.fatPer100g)} g → ${OptimalCheckEngine.formatVal(toItem.fatPer100g)} g Fett pro 100 g"
+                    "gesättigte Fette & Kalorien" -> "${OptimalCheckEngine.formatVal(fromItem.satFatPer100g)} g → ${OptimalCheckEngine.formatVal(toItem.satFatPer100g)} g gesättigte Fette pro 100 g"
+                    else -> "${OptimalCheckEngine.formatVal(fromItem.sugarPer100g)} g → ${OptimalCheckEngine.formatVal(toItem.sugarPer100g)} g Zucker pro 100 g"
+                }
+                swaps.add(VerifiedSwapFact(fromName, toName, proof))
+            }
+        }
+        return swaps
+    }
+
+    fun buildHonestEvaluationPrompt(
+        meals: List<MealWithIngredients>,
+        totals: NutrientProfile,
+        waterMl: Int,
+        targets: DailyTargets,
+        report: OptimalReport,
+        verifiedSwaps: List<VerifiedSwapFact>,
+        simpleLanguage: Boolean,
+        dietaryPreferences: String = ""
+    ): String {
+        val mealLines = if (meals.isEmpty()) {
+            "Heute wurden noch keine Mahlzeiten eingetragen."
+        } else {
+            meals.joinToString("\n") { m ->
+                val ingDesc = m.ingredients.joinToString("; ") { ing ->
+                    val n = ing.totalNutrients()
+                    "${ing.name} (${ing.grams.roundToInt()} g: ${n.calories.roundToInt()} kcal, " +
+                        "${OptimalCheckEngine.formatVal(n.fiber)} g Ballaststoffe, " +
+                        "${OptimalCheckEngine.formatVal(n.protein)} g Eiweiß, " +
+                        "${OptimalCheckEngine.formatVal(n.fat)} g Fett, " +
+                        "${OptimalCheckEngine.formatVal(n.saturatedFat)} g ges. Fett, " +
+                        "${OptimalCheckEngine.formatVal(n.sugar)} g Zucker, " +
+                        "${OptimalCheckEngine.formatVal(n.salt)} g Salz)"
+                }
+                "- ${m.meal.mealTypeEnum().label} (${m.meal.title}): $ingDesc"
+            }
+        }
+        val swapsBlock = if (verifiedSwaps.isEmpty()) {
+            "Keine eindeutig besseren Produkt-Tausche bei den heute gegessenen Einzelzutaten gefunden."
+        } else {
+            verifiedSwaps.joinToString("\n") { "- Statt ${it.eatenName} → ${it.betterName} (${it.proof})" }
+        }
+        val prefLine = if (dietaryPreferences.isNotBlank()) {
+            "\nAllergien & Vorlieben (STRIKT beachten): $dietaryPreferences"
+        } else {
+            ""
+        }
+
+        return """
+Du bist ein streng faktenbasierter, ehrlicher deutscher Ernährungs-Auswerter in einer barrierefreien App.
+
+TATSÄCHLICH HEUTE GEGESSENE MAHLZEITEN & ZUTATEN:
+$mealLines
+
+TAGES-GESAMTWERTE (IST / ZIEL):
+- Optimal-Score: ${report.score} %
+- Kalorien: ${totals.calories.roundToInt()} / ${targets.nutrients.calories.roundToInt()} kcal
+- Ballaststoffe: ${OptimalCheckEngine.formatVal(totals.fiber)} / ${OptimalCheckEngine.formatVal(targets.nutrients.fiber)} g
+- Eiweiß: ${OptimalCheckEngine.formatVal(totals.protein)} / ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} g
+- Fett: ${OptimalCheckEngine.formatVal(totals.fat)} / ${OptimalCheckEngine.formatVal(targets.nutrients.fat)} g (gesättigt: ${OptimalCheckEngine.formatVal(totals.saturatedFat)} / max ${OptimalCheckEngine.formatVal(targets.nutrients.saturatedFat)} g)
+- Zucker: ${OptimalCheckEngine.formatVal(totals.sugar)} / max ${OptimalCheckEngine.formatVal(targets.nutrients.sugar)} g
+- Salz: ${OptimalCheckEngine.formatVal(totals.salt)} / max ${OptimalCheckEngine.formatVal(targets.nutrients.salt)} g
+- Wasser: $waterMl / ${targets.waterMl} ml$prefLine
+
+GEPRÜFTE, NACHWEISLICH BESSERE ALTERNATIVEN AUS DER DATENBANK:
+$swapsBlock
+
+STRENGE REGELN (NIEMALS VERLETZEN!):
+1. Erfinde NICHTS! Beziehe dich ausschließlich auf die oben genannten tatsächlich gegessenen Zutaten und echten Zahlen.
+2. Kritisiere NIEMALS eine Zutat, die bereits gut/mager/ballaststoffreich ist (z. B. mageren Kochschinken nicht wegen Fett kritisieren, Vollkornbrot nicht wegen Ballaststoffen kritisieren!). Lobe stattdessen ausdrücklich, was heute schon richtig gut war.
+3. Schlage eine Verbesserung NUR vor, wenn du vorher anhand der echten Zahlen geprüft hast, dass es wirklich etwas Besseres gibt (nutze vorrangig die geprüften Alternativen oben oder echte Nährstofflücken wie fehlende Ballaststoffe/Wasser).
+4. Wenn heute alles schon top ist oder kaum etwas zu verbessern ist, sag das ehrlich!
+5. ${if (simpleLanguage) "Schreibe in sehr einfacher, klarer Sprache, maximal 5 kurze Sätze, ohne Sternchen oder Emojis, gut vorlesbar." else "Schreibe klar, strukturiert und gut vorlesbar auf Deutsch (maximal 6 kurze Sätze, keine Markdown-Sternchen)."}
+""".trimIndent()
+    }
 
     fun buildCoachPrompt(
         totals: NutrientProfile,

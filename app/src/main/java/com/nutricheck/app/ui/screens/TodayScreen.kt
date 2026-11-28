@@ -91,6 +91,7 @@ fun TodayScreen(
     onSelectToday: () -> Unit,
     onToggleSpeakDailyStatus: () -> Unit,
     onSpeakCoachText: (String) -> Unit,
+    onRequestHonestEvaluation: ((String, String?) -> Unit) -> Unit,
     onRequestCoachTip: ((String, String?) -> Unit) -> Unit,
     onOpenVoiceInput: () -> Unit,
     onAddWater: (Int) -> Unit,
@@ -110,6 +111,10 @@ fun TodayScreen(
     var coachTip by remember(selectedDate) { mutableStateOf<String?>(null) }
     var coachModel by remember(selectedDate) { mutableStateOf<String?>(null) }
     var isLoadingCoach by remember(selectedDate) { mutableStateOf(false) }
+
+    var evalText by remember(selectedDate) { mutableStateOf<String?>(null) }
+    var evalModel by remember(selectedDate) { mutableStateOf<String?>(null) }
+    var isLoadingEval by remember(selectedDate) { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -480,6 +485,58 @@ fun TodayScreen(
                             .heightIn(min = 48.dp)
                     ) {
                         Text("Alle 17 Nährstoffe, Vitamine & Trends prüfen")
+                    }
+
+                    // Ehrliche, faktenbasierte KI-Tagesauswertung (prüft vorher echte bessere Alternativen!)
+                    Button(
+                        onClick = {
+                            isLoadingEval = true
+                            onRequestHonestEvaluation { text, model ->
+                                isLoadingEval = false
+                                evalText = text
+                                evalModel = model
+                            }
+                        },
+                        enabled = !isLoadingEval,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
+                        Text(
+                            if (isLoadingEval) "KI prüft deine echten Zutaten…"
+                            else "Ehrliche KI-Auswertung & Verbesserungen"
+                        )
+                    }
+
+                    evalText?.let { evaluation ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.7f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = cardBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = "Ehrliche KI-Tagesauswertung: $evaluation"
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = evalModel?.let { "Ehrliche KI-Auswertung ($it)" } ?: "Fakten-Auswertung (offline)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(text = evaluation, style = MaterialTheme.typography.bodyMedium)
+                                OutlinedButton(
+                                    onClick = { onSpeakCoachText(evaluation) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Auswertung vorlesen")
+                                }
+                            }
+                        }
                     }
 
                     // Persönlicher KI-Coach auf Knopfdruck (+ vorlesbar!)
