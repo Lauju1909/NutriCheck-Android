@@ -15,10 +15,16 @@ import com.nutricheck.app.data.local.FoodCatalogEntity
 import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
 import com.nutricheck.app.domain.FoodLabelMapper
+import com.nutricheck.app.domain.GeminiExtrasParser
 import com.nutricheck.app.domain.GeminiPhotoParser
+import com.nutricheck.app.domain.NutritionLabelScanResult
+import com.nutricheck.app.domain.ParsedMealInput
 import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.domain.SmartPhotoPlan
 import com.nutricheck.app.domain.StructuredGeminiPhotoResult
+import com.nutricheck.app.model.DailyTargets
+import com.nutricheck.app.model.NutrientProfile
+import com.nutricheck.app.model.OptimalReport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -429,10 +435,136 @@ class PhotoFoodAnalyzer(private val context: Context) {
         out.toByteArray()
     }.getOrNull()
 
+    suspend fun parseVoiceMealWithAi(
+        userText: String,
+        apiKey: String,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean
+    ): Pair<ParsedMealInput?, String?> = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isBlank()) return@withContext null to null
+        val prompt = GeminiExtrasParser.buildVoiceMealPrompt(userText, simpleLanguage)
+        val (model, text, err) = callGeminiText(prompt, trimmed, expectJson = true)
+        if (text != null) {
+            val parsed = GeminiExtrasParser.parseVoiceMealResponse(text, userText, catalog, simpleLanguage)
+            if (parsed != null) return@withContext parsed to model
+        }
+        null to err
+    }
+
+    suspend fun scanNutritionLabelPhoto(
+        uri: Uri,
+        localFilePath: String?,
+        apiKey: String
+    ): Pair<NutritionLabelScanResult?, String?> = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isBlank()) {
+            return@withContext null to "Für das Abfotografieren von Nährwerttabellen bitte zuerst oben im Profil deinen kostenlosen KI-API-Key eintragen."
+        }
+        val (model, text, err) = runGeminiWithImage(uri, localFilePath, trimmed, GeminiExtrasParser.NUTRITION_LABEL_PROMPT)
+        if (text != null && model != null) {
+            val parsed = GeminiExtrasParser.parseNutritionLabelResponse(text, model)
+            if (parsed != null) return@withContext parsed to null
+            return@withContext null to "Nährwerttabelle konnte nicht klar erkannt werden – bitte etwas näher und schärfer fotografieren."
+        }
+        null to (err ?: "KI war gerade nicht erreichbar.")
+    }
+
+    suspend fun generateDailyCoachTip(
+        totals: NutrientProfile,
+        waterMl: Int,
+        targets: DailyTargets,
+        report: OptimalReport,
+        simpleLanguage: Boolean,
+        apiKey: String
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isNotBlank()) {
+            val prompt = GeminiExtrasParser.buildCoachPrompt(totals, waterMl, targets, report, simpleLanguage)
+            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false)
+            if (!text.isNullOrBlank()) {
+                return@withContext text.replace("**", "").trim() to model
+            }
+        }
+        // Offline-Fallback aus den lokalen Datenbank-Vorschlägen
+        val fallback = if (report.foodSuggestions.isNotEmpty()) {
+            report.foodSuggestions.take(2).joinToString(" ") { sug ->
+                val picks = sug.recommendations.take(2).joinToString(" oder ") { "${it.recommendedGrams} g ${it.foodName}" }
+                "Für ${sug.nutrientLabel} eignen sich heute z. B. $picks."
+            }
+        } else {
+            report.tips.firstOrNull() ?: "Deine heutigen Werte sehen schon richtig gut aus!"
+        }
+        fallback to null
+    }
+
+    private fun callGeminiText(
+        prompt: String,
+        apiKey: String,
+        expectJson: Boolean
+    ): Triple<String?, String?, String?> {
+        val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
+        val allToTry = endpoints + discoverDynamicAiStudioEndpoints(apiKey).filter { dyn ->
+            endpoints.none { it.url == dyn.url }
+        }
+        val bodyJson = JSONObject().apply {
+            put("contents", JSONArray().put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                }
+            ))
+            put("generationConfig", JSONObject().apply {
+                if (expectJson) put("responseMimeType", "application/json")
+                put("temperature", if (expectJson) 0.2 else 0.5)
+            })
+        }.toString()
+
+        var lastError: String? = null
+        for (ep in allToTry) {
+            try {
+                val req = Request.Builder()
+                    .url(ep.url)
+                    .header("x-goog-api-key", apiKey)
+                    .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = "HTTP ${resp.code} (${ep.modelName})"
+                        return@use
+                    }
+                    val json = JSONObject(resp.body?.string() ?: return@use)
+                    val text = json.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")
+                        ?.trim()
+                    if (!text.isNullOrBlank()) {
+                        GeminiEndpointResolver.rememberWorking(apiKey, ep)
+                        return Triple(ep.modelName, text, null)
+                    }
+                }
+            } catch (_: Exception) {
+                lastError = "Keine Internetverbindung"
+            }
+        }
+        return Triple(null, null, lastError)
+    }
+
     private suspend fun runOptionalGeminiFreeStructured(
         uri: Uri,
         localFilePath: String?,
         apiKey: String
+    ): Triple<String?, String?, String?> =
+        runGeminiWithImage(uri, localFilePath, apiKey, GeminiPhotoParser.STRUCTURED_PROMPT)
+
+    private suspend fun runGeminiWithImage(
+        uri: Uri,
+        localFilePath: String?,
+        apiKey: String,
+        promptText: String
     ): Triple<String?, String?, String?> = withContext(Dispatchers.IO) {
         val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
         if (endpoints.isEmpty()) return@withContext Triple(null, null, null)
@@ -447,7 +579,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
                 JSONObject().apply {
                     put("role", "user")
                     put("parts", JSONArray()
-                        .put(JSONObject().put("text", GeminiPhotoParser.STRUCTURED_PROMPT))
+                        .put(JSONObject().put("text", promptText))
                         .put(JSONObject().put("inlineData", JSONObject()
                             .put("mimeType", "image/jpeg")
                             .put("data", b64)))

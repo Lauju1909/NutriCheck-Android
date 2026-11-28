@@ -92,6 +92,7 @@ fun AddHubScreen(
     recipeCount: Int,
     onOpenVoiceInput: () -> Unit,
     onPhotoCaptured: (Uri, String) -> Unit,
+    onOpenNutritionLabelScanner: () -> Unit,
     onOpenBarcodeScanner: () -> Unit,
     onOpenDishWizard: () -> Unit,
     onOpenRecipes: () -> Unit,
@@ -211,6 +212,16 @@ fun AddHubScreen(
                 subtitle = "Mit Signalton, Vibration & TalkBack-Ansage – oder Barcode-Nummer manuell eintippen.",
                 cardBorder = cardBorder,
                 onClick = onOpenBarcodeScanner
+            )
+        }
+
+        item {
+            ActionTileCard(
+                icon = Icons.Default.CameraAlt,
+                title = "Nährwerttabelle fotografieren & vorlesen",
+                subtitle = "Packungsrückseite abfotografieren – KI liest Kalorien, Ballaststoffe & Co. exakt ab und liest sie vor.",
+                cardBorder = cardBorder,
+                onClick = onOpenNutritionLabelScanner
             )
         }
 

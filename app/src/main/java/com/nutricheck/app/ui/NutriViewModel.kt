@@ -704,6 +704,65 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun parseVoiceMealSmart(
+        userText: String,
+        simpleLanguage: Boolean,
+        onResult: (com.nutricheck.app.domain.ParsedMealInput, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val currentCatalog = catalog.value
+            if (freshKey.isNotBlank()) {
+                val (aiParsed, modelName) = photoAnalyzer.parseVoiceMealWithAi(
+                    userText = userText,
+                    apiKey = freshKey,
+                    catalog = currentCatalog,
+                    simpleLanguage = simpleLanguage
+                )
+                if (aiParsed != null) {
+                    onResult(aiParsed, modelName)
+                    return@launch
+                }
+            }
+            val offline = com.nutricheck.app.domain.NaturalLanguageMealParser.parse(userText, currentCatalog, simpleLanguage)
+            onResult(offline, null)
+        }
+    }
+
+    fun scanNutritionLabel(
+        uri: Uri,
+        localFilePath: String?,
+        onResult: (com.nutricheck.app.domain.NutritionLabelScanResult?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val (res, err) = photoAnalyzer.scanNutritionLabelPhoto(uri, localFilePath, freshKey)
+            if (res != null) {
+                announce("Nährwerttabelle erkannt: ${res.productName}")
+            } else if (err != null) {
+                announce(err)
+            }
+            onResult(res, err)
+        }
+    }
+
+    fun requestDailyCoachTip(onResult: (String, String?) -> Unit) {
+        viewModelScope.launch {
+            val freshProfile = repository.getProfileOnce()
+            val summary = todaySummary.value
+            val targets = dailyTargets.value
+            val (tip, model) = photoAnalyzer.generateDailyCoachTip(
+                totals = summary.totals,
+                waterMl = summary.waterMl,
+                targets = targets,
+                report = summary.report,
+                simpleLanguage = freshProfile.simpleLanguage,
+                apiKey = freshProfile.geminiApiKey
+            )
+            onResult(tip, model)
+        }
+    }
+
     fun lookupBarcode(barcode: String, onResult: (FoodCatalogEntity?) -> Unit) {
         viewModelScope.launch {
             val found = repository.lookupBarcode(barcode)

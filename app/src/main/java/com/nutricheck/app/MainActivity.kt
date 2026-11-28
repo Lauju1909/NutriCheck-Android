@@ -48,6 +48,7 @@ import com.nutricheck.app.ui.screens.AnalysisScreen
 import com.nutricheck.app.ui.screens.BarcodeScannerScreen
 import com.nutricheck.app.ui.screens.DishWizardScreen
 import com.nutricheck.app.ui.screens.MealEditorScreen
+import com.nutricheck.app.ui.screens.NutritionLabelScannerScreen
 import com.nutricheck.app.ui.screens.OnboardingScreen
 import com.nutricheck.app.ui.screens.ProfileScreen
 import com.nutricheck.app.ui.screens.RecipesScreen
@@ -75,6 +76,7 @@ private object Routes {
     const val BARCODE = "barcode"
     const val RECIPES = "recipes"
     const val VOICE = "voice"
+    const val LABEL_SCAN = "label_scan"
 }
 
 @Composable
@@ -226,6 +228,8 @@ fun NutriCheckApp(
                                 speechHelper.speak(vm.buildSpokenDailyStatus())
                             }
                         },
+                        onSpeakCoachText = { speechHelper.speak(it) },
+                        onRequestCoachTip = { cb -> vm.requestDailyCoachTip(cb) },
                         onOpenVoiceInput = {
                             navController.navigate(Routes.VOICE)
                         },
@@ -280,6 +284,9 @@ fun NutriCheckApp(
                             vm.analyzePhoto(uri, savedPath)
                             navController.navigate(Routes.WIZARD)
                         },
+                        onOpenNutritionLabelScanner = {
+                            navController.navigate(Routes.LABEL_SCAN)
+                        },
                         onOpenBarcodeScanner = {
                             navController.navigate(Routes.BARCODE)
                         },
@@ -309,6 +316,9 @@ fun NutriCheckApp(
                         isSpeaking = isSpeaking,
                         onSpeakText = { speechHelper.speak(it) },
                         onStopSpeaking = { speechHelper.stop() },
+                        onParseSmart = { text, cb ->
+                            vm.parseVoiceMealSmart(text, profile.simpleLanguage, cb)
+                        },
                         onBack = {
                             speechHelper.stop()
                             navController.popBackStack()
@@ -378,6 +388,36 @@ fun NutriCheckApp(
                             )
                             navController.navigate(Routes.EDITOR)
                         }
+                    )
+                }
+
+                composable(Routes.LABEL_SCAN) {
+                    NutritionLabelScannerScreen(
+                        isSpeaking = isSpeaking,
+                        onSpeakText = { speechHelper.speak(it) },
+                        onStopSpeaking = { speechHelper.stop() },
+                        onScanPhoto = { uri, savedPath, cb ->
+                            vm.scanNutritionLabel(uri, savedPath, cb)
+                        },
+                        onUseResultInEditor = { res ->
+                            vm.startNewDraft(
+                                mealType = pendingMealType,
+                                source = MealSource.PHOTO,
+                                title = res.productName,
+                                ingredients = listOf(
+                                    DraftIngredient(
+                                        name = res.productName,
+                                        grams = res.defaultPortionGrams,
+                                        per100g = res.per100g,
+                                        fromDatabase = false
+                                    )
+                                )
+                            )
+                            navController.navigate(Routes.EDITOR) {
+                                popUpTo(Routes.LABEL_SCAN) { inclusive = true }
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

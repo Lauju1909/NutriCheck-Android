@@ -46,6 +46,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -86,6 +90,8 @@ fun TodayScreen(
     onNextDay: () -> Unit,
     onSelectToday: () -> Unit,
     onToggleSpeakDailyStatus: () -> Unit,
+    onSpeakCoachText: (String) -> Unit,
+    onRequestCoachTip: ((String, String?) -> Unit) -> Unit,
     onOpenVoiceInput: () -> Unit,
     onAddWater: (Int) -> Unit,
     onAddMealForType: (MealType) -> Unit,
@@ -100,6 +106,10 @@ fun TodayScreen(
     val dateLabel = if (isToday) "Heute – ${selectedDate.format(dateFormatter)}" else selectedDate.format(dateFormatter)
     val highContrast = LocalHighContrast.current
     val cardBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
+
+    var coachTip by remember(selectedDate) { mutableStateOf<String?>(null) }
+    var coachModel by remember(selectedDate) { mutableStateOf<String?>(null) }
+    var isLoadingCoach by remember(selectedDate) { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -470,6 +480,55 @@ fun TodayScreen(
                             .heightIn(min = 48.dp)
                     ) {
                         Text("Alle 17 Nährstoffe, Vitamine & Trends prüfen")
+                    }
+
+                    // Persönlicher KI-Coach auf Knopfdruck (+ vorlesbar!)
+                    FilledTonalButton(
+                        onClick = {
+                            isLoadingCoach = true
+                            onRequestCoachTip { text, model ->
+                                isLoadingCoach = false
+                                coachTip = text
+                                coachModel = model
+                            }
+                        },
+                        enabled = !isLoadingCoach,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                    ) {
+                        Text(if (isLoadingCoach) "KI-Coach überlegt…" else "KI-Essensidee für heute holen")
+                    }
+
+                    coachTip?.let { tipText ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (highContrast) 1f else 0.7f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = cardBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = "Persönlicher KI-Coach: $tipText"
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = coachModel?.let { "KI-Coach ($it)" } ?: "Coach-Idee (offline)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(text = tipText, style = MaterialTheme.typography.bodyMedium)
+                                OutlinedButton(
+                                    onClick = { onSpeakCoachText(tipText) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Idee vorlesen")
+                                }
+                            }
+                        }
                     }
                 }
             }

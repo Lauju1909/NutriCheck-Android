@@ -88,6 +88,7 @@ fun VoiceMealInputScreen(
     isSpeaking: Boolean,
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
+    onParseSmart: (String, (ParsedMealInput, String?) -> Unit) -> Unit,
     onBack: () -> Unit,
     onSaveDirectly: (String, MealType, List<DraftIngredient>) -> Unit,
     onOpenInEditor: (String, MealType, List<DraftIngredient>) -> Unit,
@@ -102,18 +103,24 @@ fun VoiceMealInputScreen(
     var selectedIngredientNames by remember { mutableStateOf<Set<String>>(emptySet()) }
     val questionAnswers = remember { mutableStateMapOf<String, List<SmartFollowUpOption>>() }
     var voiceError by remember { mutableStateOf<String?>(null) }
+    var isAnalyzingVoice by remember { mutableStateOf(false) }
+    var voiceEngineNote by remember { mutableStateOf<String?>(null) }
 
     fun analyzeInput(text: String, speakAfter: Boolean) {
         val cleaned = text.trim()
         if (cleaned.isBlank()) return
         voiceError = null
-        val result = NaturalLanguageMealParser.parse(cleaned, catalog, simpleLanguage)
-        parsed = result
-        result.detectedMealType?.let { chosenMealType = it }
-        selectedIngredientNames = result.recognizedIngredients.map { it.name }.toSet()
-        questionAnswers.clear()
-        if (speakAfter) {
-            onSpeakText(result.spokenSummary)
+        isAnalyzingVoice = true
+        onParseSmart(cleaned) { result, usedModel ->
+            isAnalyzingVoice = false
+            parsed = result
+            voiceEngineNote = usedModel?.let { "KI-Erkennung aktiv ($it)" } ?: "Offline-Spracherkennung"
+            result.detectedMealType?.let { chosenMealType = it }
+            selectedIngredientNames = result.recognizedIngredients.map { it.name }.toSet()
+            questionAnswers.clear()
+            if (speakAfter) {
+                onSpeakText(result.spokenSummary)
+            }
         }
     }
 
