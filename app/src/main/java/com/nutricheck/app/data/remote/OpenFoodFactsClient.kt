@@ -12,6 +12,8 @@ import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
 import com.nutricheck.app.domain.FoodLabelMapper
 import com.nutricheck.app.domain.GeminiPhotoParser
+import com.nutricheck.app.domain.SmartPhotoClarifier
+import com.nutricheck.app.domain.SmartPhotoPlan
 import com.nutricheck.app.domain.StructuredGeminiPhotoResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -148,7 +150,8 @@ data class PhotoAnalysisResult(
     val suggestedTemplates: List<DishTemplate>,
     val suggestedCatalogItems: List<FoodCatalogEntity> = emptyList(),
     val aiHint: String? = null,
-    val structuredAiResult: StructuredGeminiPhotoResult? = null
+    val structuredAiResult: StructuredGeminiPhotoResult? = null,
+    val smartPlan: SmartPhotoPlan? = null
 )
 
 /**
@@ -187,13 +190,21 @@ class PhotoFoodAnalyzer(private val context: Context) {
             }
         }
 
+        val smartPlan = SmartPhotoClarifier.buildPlan(
+            rawLabels = rawLabels,
+            germanLabels = mapped.germanLabels,
+            structuredAiResult = structuredResult,
+            catalog = effectiveCatalog
+        )
+
         return PhotoAnalysisResult(
             detectedLabels = rawLabels,
             germanLabels = mapped.germanLabels,
             suggestedTemplates = finalTemplates,
             suggestedCatalogItems = mapped.suggestedCatalogItems,
             aiHint = aiHint,
-            structuredAiResult = structuredResult
+            structuredAiResult = structuredResult,
+            smartPlan = smartPlan
         )
     }
 

@@ -73,7 +73,10 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in genau diesem Format (ohne Markdow
     }
   ]
 }
-Regeln: Rate keine versteckten Zutaten sicher, sondern stelle dafür 1 bis 3 kurze followUpQuestions mit konkreten 1-Tipp-Optionen.
+Regeln:
+1. Liste unter "ingredients" genau das auf, was du auf dem Foto erkennst ("uncertain": false für eindeutig sichtbare Zutaten).
+2. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt (z. B. Weizen- vs. Vollkornnudeln, Gemüse- vs. Hühnerbrühe, Joghurt vs. Quark). Wenn alles eindeutig ist (z. B. ein einzelner Apfel), gib "followUpQuestions": [] zurück!
+3. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können – niemals unpassende Gerichte oder Fantasie-Optionen.
 """
 
     fun parseStructuredResponse(

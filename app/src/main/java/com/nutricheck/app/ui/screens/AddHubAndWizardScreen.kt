@@ -41,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,13 +70,13 @@ import coil.compose.AsyncImage
 import com.nutricheck.app.data.local.FoodCatalogEntity
 import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.data.remote.PhotoAnalysisResult
-import com.nutricheck.app.domain.AiFollowUpOption
 import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
-import com.nutricheck.app.domain.GeminiPhotoParser
 import com.nutricheck.app.domain.IngredientOption
 import com.nutricheck.app.domain.OptimalCheckEngine
+import com.nutricheck.app.domain.PhotoClarificationOption
 import com.nutricheck.app.domain.PortionSize
+import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealSource
 import com.nutricheck.app.model.MealType
@@ -296,36 +297,62 @@ fun DishWizardScreen(
     val highContrast = LocalHighContrast.current
     val cardBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
 
+    val isPhotoMode = photoPath != null
+    val smartPlan = remember(photoAnalysis, catalog) {
+        photoAnalysis?.smartPlan ?: photoAnalysis?.let {
+            SmartPhotoClarifier.buildPlan(it.detectedLabels, it.germanLabels, it.structuredAiResult, catalog)
+        }
+    }
+
     val templates = photoAnalysis?.suggestedTemplates ?: DishQuestionTemplates.allTemplates
     var selectedTemplate by remember(templates) { mutableStateOf<DishTemplate>(templates.first()) }
     var portionSize by remember { mutableStateOf(PortionSize.MEDIUM) }
     val selections = remember(selectedTemplate.id) { mutableStateMapOf<String, List<IngredientOption>>() }
 
-    // Direkt erkannte Zutaten aus ML-Kit-Vorschlägen oder strukturiertem Gemini-Modus
-    val selectedSuggestedCatalog = remember(photoAnalysis) {
+    // Wenn ein Foto etwas Konkretes erkannt hat, blenden wir die 14 allgemeinen Vorlagen aus
+    // und zeigen NUR das Erkannte + die wirklich nötigen Rückfragen (mit optionalem Fallback-Button).
+    var showAllTemplatesManually by remember(photoAnalysis) {
+        mutableStateOf(!isPhotoMode || (smartPlan != null && !smartPlan.hasSpecificRecognition))
+    }
+
+    // Direkt eindeutig erkannte Zutaten vom Foto (automatisch vorausgewählt, abwählbar)
+    val selectedRecognizedItems = remember(smartPlan) {
         mutableStateListOf<Pair<FoodCatalogEntity, Double>>().apply {
-            val aiDrafts = photoAnalysis?.structuredAiResult?.recognizedIngredients.orEmpty()
-            aiDrafts.filter { !it.uncertain && it.matchedCatalogItem != null }.forEach { rec ->
-                add(rec.matchedCatalogItem!! to rec.grams)
-            }
+            smartPlan?.recognizedItems
+                ?.filter { it.isCertain && it.catalogItem != null }
+                ?.forEach { rec -> add(rec.catalogItem!! to rec.defaultGrams) }
         }
     }
-    val aiQuestionAnswers = remember(photoAnalysis) { mutableStateMapOf<String, AiFollowUpOption>() }
 
-    val selectedOptions: List<IngredientOption> = selectedTemplate.steps.flatMap { step ->
-        selections[step.id].orEmpty()
+    // Antworten auf die gezielten, realistischen Rückfragen zum Foto
+    val clarificationAnswers = remember(smartPlan) {
+        mutableStateMapOf<String, List<PhotoClarificationOption>>()
+    }
+
+    val catalogByName = remember(catalog) { catalog.associateBy { it.name } }
+
+    val selectedOptions: List<IngredientOption> = if (showAllTemplatesManually) {
+        selectedTemplate.steps.flatMap { step -> selections[step.id].orEmpty() }
+    } else {
+        emptyList()
     }
 
     val previewIngredients = remember(
         selectedOptions,
         portionSize,
         catalog,
-        selectedSuggestedCatalog.toList(),
-        aiQuestionAnswers.toMap()
+        selectedRecognizedItems.toList(),
+        clarificationAnswers.toMap(),
+        showAllTemplatesManually
     ) {
-        val fromTemplate = DishQuestionTemplates.buildIngredientsFromSelection(selectedOptions, portionSize, catalog)
-        val fromAiQuestions = aiQuestionAnswers.values.mapNotNull { opt ->
-            val matched = GeminiPhotoParser.matchCatalogItem(opt.catalogHint, catalog) ?: return@mapNotNull null
+        val fromTemplate = if (showAllTemplatesManually) {
+            DishQuestionTemplates.buildIngredientsFromSelection(selectedOptions, portionSize, catalog)
+        } else {
+            emptyList()
+        }
+        val fromClarifications = clarificationAnswers.values.flatten().mapNotNull { opt ->
+            val name = opt.catalogName ?: return@mapNotNull null
+            val matched = catalogByName[name] ?: return@mapNotNull null
             DraftIngredient(
                 name = matched.name,
                 grams = (opt.grams * portionSize.multiplier).roundToInt().toDouble().coerceAtLeast(5.0),
@@ -333,7 +360,7 @@ fun DishWizardScreen(
                 fromDatabase = true
             )
         }
-        val fromDirectSuggestions = selectedSuggestedCatalog.map { (item, grams) ->
+        val fromRecognized = selectedRecognizedItems.map { (item, grams) ->
             DraftIngredient(
                 name = item.name,
                 grams = (grams * portionSize.multiplier).roundToInt().toDouble().coerceAtLeast(5.0),
@@ -341,9 +368,8 @@ fun DishWizardScreen(
                 fromDatabase = true
             )
         }
-        // Duplikate nach Name zusammenführen (Auswahl aus Template/Rückfrage hat Vorrang)
         val combined = linkedMapOf<String, DraftIngredient>()
-        (fromDirectSuggestions + fromTemplate + fromAiQuestions).forEach { ing ->
+        (fromRecognized + fromClarifications + fromTemplate).forEach { ing ->
             combined[ing.name.lowercase()] = ing
         }
         combined.values.toList()
@@ -353,7 +379,9 @@ fun DishWizardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Zutaten kurz bestätigen") },
+                title = {
+                    Text(if (isPhotoMode) "Foto-Erkennung & Prüfung" else "Zutaten kurz bestätigen")
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
@@ -392,7 +420,8 @@ fun DishWizardScreen(
                         Text("Foto wird kostenlos auf dem Gerät ausgewertet…")
                     }
                 }
-            } else if (photoAnalysis != null) {
+            } else if (isPhotoMode && smartPlan != null) {
+                // 1. Klare Anzeige: Was wurde auf dem Foto erkannt?
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.65f),
@@ -404,39 +433,38 @@ fun DishWizardScreen(
                                 liveRegion = LiveRegionMode.Polite
                             }
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Ich rate nicht blind – bitte kurz bestätigen:",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "Auf dem Foto erkannt",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            val hintText = photoAnalysis.aiHint
-                                ?: if (photoAnalysis.germanLabels.isNotEmpty())
-                                    "Auf dem Foto erkannt: ${photoAnalysis.germanLabels.joinToString(", ")}. Bitte wähle unten die genauen Zutaten."
-                                else
-                                    "Wähle unten einfach die passende Gerichtsart und tippe die genauen Zutaten an."
-                            Text(hintText, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = smartPlan.summaryNote,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (smartPlan.recognizedItems.isNotEmpty()) {
+                                val labelsLine = smartPlan.recognizedItems.joinToString(" · ") { item ->
+                                    if (item.isCertain) "✓ ${item.displayName}" else "? ${item.displayName}"
+                                }
+                                Text(
+                                    text = labelsLine,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
 
-                // Direkt vorgeschlagene Einzelzutaten (On-Device ML Kit oder Gemini)
-                val quickCandidates = buildList {
-                    photoAnalysis.structuredAiResult?.recognizedIngredients?.forEach { rec ->
-                        rec.matchedCatalogItem?.let { add(it to rec.grams) }
-                    }
-                    photoAnalysis.suggestedCatalogItems.forEach { item ->
-                        if (none { it.first.name == item.name }) {
-                            add(item to item.defaultPortionGrams)
-                        }
-                    }
-                }.take(8)
-
-                if (quickCandidates.isNotEmpty()) {
+                // 2. Sicher erkannte Zutaten (direkt vorausgewählt, bei Bedarf per Tipp abwählbar)
+                val certainItems = smartPlan.recognizedItems.filter { it.isCertain && it.catalogItem != null }
+                if (certainItems.isNotEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Erkannte Zutaten direkt antippen",
+                                text = "Sicher erkannte Zutaten (eindeutig – keine Rückfrage nötig)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.semantics { heading() }
@@ -445,22 +473,23 @@ fun DishWizardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                quickCandidates.forEach { (item, grams) ->
-                                    val isChosen = selectedSuggestedCatalog.any { it.first.name == item.name }
+                                certainItems.forEach { rec ->
+                                    val item = rec.catalogItem!!
+                                    val isChosen = selectedRecognizedItems.any { it.first.name == item.name }
                                     FilterChip(
                                         selected = isChosen,
                                         onClick = {
                                             if (isChosen) {
-                                                selectedSuggestedCatalog.removeAll { it.first.name == item.name }
+                                                selectedRecognizedItems.removeAll { it.first.name == item.name }
                                             } else {
-                                                selectedSuggestedCatalog.add(item to grams)
+                                                selectedRecognizedItems.add(item to rec.defaultGrams)
                                             }
                                         },
-                                        label = { Text("${item.name} (${grams.roundToInt()} g)") },
+                                        label = { Text("${rec.displayName} (${rec.defaultGrams.roundToInt()} g)") },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .semantics {
-                                                stateDescription = if (isChosen) "Ausgewählt" else "Nicht ausgewählt"
+                                                stateDescription = if (isChosen) "Ausgewählt" else "Abgewählt"
                                             }
                                     )
                                 }
@@ -469,20 +498,20 @@ fun DishWizardScreen(
                     }
                 }
 
-                // Strukturierte Gemini-Rückfragen direkt als 1-Tipp-Buttons
-                val aiQuestions = photoAnalysis.structuredAiResult?.followUpQuestions.orEmpty()
-                if (aiQuestions.isNotEmpty()) {
+                // 3. NUR Rückfragen stellen, wo es mehrere realistische Möglichkeiten gibt –
+                //    und NUR Antworten anbieten, die wirklich sein können!
+                if (smartPlan.questions.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Gezielte Rückfragen zum Foto",
+                            text = "Kurze Rückfragen (nur wo mehrere Möglichkeiten passen)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.semantics { heading() }
                         )
                     }
-                    aiQuestions.forEach { q ->
-                        item(key = q.id) {
-                            val chosenOpt = aiQuestionAnswers[q.id]
+                    smartPlan.questions.forEach { q ->
+                        item(key = "smart_q_${q.id}") {
+                            val chosenList = clarificationAnswers[q.id].orEmpty()
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = q.question,
@@ -495,12 +524,22 @@ fun DishWizardScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     q.options.forEach { opt ->
-                                        val isSelected = chosenOpt?.label == opt.label
+                                        val isSelected = chosenList.any { it.label == opt.label }
                                         FilterChip(
                                             selected = isSelected,
                                             onClick = {
-                                                if (isSelected) aiQuestionAnswers.remove(q.id)
-                                                else aiQuestionAnswers[q.id] = opt
+                                                clarificationAnswers[q.id] = if (q.multiSelect) {
+                                                    if (opt.catalogName == null) {
+                                                        // "Ohne ..." hebt andere Auswahl in dieser Frage auf
+                                                        if (isSelected) emptyList() else listOf(opt)
+                                                    } else {
+                                                        val withoutNone = chosenList.filter { it.catalogName != null }
+                                                        if (isSelected) withoutNone.filterNot { it.label == opt.label }
+                                                        else withoutNone + opt
+                                                    }
+                                                } else {
+                                                    if (isSelected) emptyList() else listOf(opt)
+                                                }
                                             },
                                             label = { Text(opt.label) },
                                             modifier = Modifier
@@ -515,72 +554,90 @@ fun DishWizardScreen(
                         }
                     }
                 }
-            }
 
-            // Schritt 0: Gerichtsart wählen (alle 14 Vorlagen, beste Treffer zuerst)
-            item {
-                val orderedTemplates = (templates + DishQuestionTemplates.allTemplates).distinctBy { it.id }
-                Text(
-                    text = "Was für ein Gericht ist es?",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() }
-                )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    orderedTemplates.forEach { tpl ->
-                        val isSelected = selectedTemplate.id == tpl.id
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedTemplate = tpl },
-                            label = { Text(tpl.title) },
+                // 4. Optionaler Fallback-Button, falls Erkennung daneben lag
+                if (smartPlan.hasSpecificRecognition) {
+                    item {
+                        OutlinedButton(
+                            onClick = { showAllTemplatesManually = !showAllTemplatesManually },
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .semantics {
-                                    stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
-                                }
-                        )
+                        ) {
+                            Text(
+                                if (showAllTemplatesManually) "Allgemeine Gerichts-Vorlagen ausblenden"
+                                else "Erkennung passt nicht? Anderes Gericht wählen"
+                            )
+                        }
                     }
                 }
             }
 
-            // Fragen zu den genauen Zutaten
-            selectedTemplate.steps.forEach { step ->
-                item(key = "${selectedTemplate.id}_${step.id}") {
-                    val chosen = selections[step.id].orEmpty()
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = step.question,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            step.options.forEach { opt ->
-                                val isSelected = chosen.any { it.label == opt.label && it.catalogName == opt.catalogName }
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        selections[step.id] = if (step.multiSelect) {
-                                            if (isSelected) chosen.filterNot { it.label == opt.label && it.catalogName == opt.catalogName }
-                                            else chosen + opt
-                                        } else {
-                                            if (isSelected) emptyList() else listOf(opt)
-                                        }
-                                    },
-                                    label = { Text(opt.label) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .semantics {
-                                            stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
-                                        }
-                                )
+            // Allgemeine 14 Gerichts-Vorlagen: nur im manuellen Assistenten oder wenn Foto nichts erkannte / Nutzer umstellt
+            if (showAllTemplatesManually) {
+                item {
+                    val orderedTemplates = (templates + DishQuestionTemplates.allTemplates).distinctBy { it.id }
+                    Text(
+                        text = "Was für ein Gericht ist es?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        orderedTemplates.forEach { tpl ->
+                            val isSelected = selectedTemplate.id == tpl.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedTemplate = tpl },
+                                label = { Text(tpl.title) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                selectedTemplate.steps.forEach { step ->
+                    item(key = "${selectedTemplate.id}_${step.id}") {
+                        val chosen = selections[step.id].orEmpty()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = step.question,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                step.options.forEach { opt ->
+                                    val isSelected = chosen.any { it.label == opt.label && it.catalogName == opt.catalogName }
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            selections[step.id] = if (step.multiSelect) {
+                                                if (isSelected) chosen.filterNot { it.label == opt.label && it.catalogName == opt.catalogName }
+                                                else chosen + opt
+                                            } else {
+                                                if (isSelected) emptyList() else listOf(opt)
+                                            }
+                                        },
+                                        label = { Text(opt.label) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics {
+                                                stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                            }
+                                    )
+                                }
                             }
                         }
                     }
@@ -647,8 +704,11 @@ fun DishWizardScreen(
                 Button(
                     onClick = {
                         val src = if (photoPath != null) MealSource.PHOTO else MealSource.MANUAL
-                        val chosenTitle = photoAnalysis?.structuredAiResult?.dishName?.ifBlank { null }
-                            ?: selectedTemplate.title
+                        val chosenTitle = if (isPhotoMode && !showAllTemplatesManually && smartPlan != null) {
+                            smartPlan.title
+                        } else {
+                            photoAnalysis?.structuredAiResult?.dishName?.ifBlank { null } ?: selectedTemplate.title
+                        }
                         onContinueToEditor(chosenTitle, src, photoPath, previewIngredients)
                     },
                     enabled = previewIngredients.isNotEmpty(),
