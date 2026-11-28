@@ -64,6 +64,7 @@ fun ProfileScreen(
     onExportBackup: ((String) -> Unit) -> Unit,
     onImportBackup: (String, Boolean, (Result<String>) -> Unit) -> Unit,
     onExportDoctorCsv: ((String) -> Unit) -> Unit,
+    onReopenOnboarding: () -> Unit,
     onAnnounce: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -297,6 +298,15 @@ fun ProfileScreen(
                                 onSaveProfile(profile.copy(simpleLanguage = enabled))
                             }
                         )
+                    }
+
+                    OutlinedButton(
+                        onClick = onReopenOnboarding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Einrichtungs-Assistent erneut öffnen")
                     }
                 }
             }

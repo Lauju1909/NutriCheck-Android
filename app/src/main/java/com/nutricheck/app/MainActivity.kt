@@ -99,13 +99,21 @@ fun NutriCheckAppRoot(vm: NutriViewModel = viewModel()) {
                 }
             )
         } else {
-            NutriCheckApp(vm = vm)
+            NutriCheckApp(
+                vm = vm,
+                onReopenOnboarding = {
+                    onboardingDone = false
+                }
+            )
         }
     }
 }
 
 @Composable
-fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
+fun NutriCheckApp(
+    vm: NutriViewModel = viewModel(),
+    onReopenOnboarding: () -> Unit = {}
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -437,6 +445,7 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         onExportBackup = { cb -> vm.exportBackup(cb) },
                         onImportBackup = { raw, replace, cb -> vm.importBackup(raw, replace, cb) },
                         onExportDoctorCsv = { cb -> vm.exportDoctorCsv(cb) },
+                        onReopenOnboarding = onReopenOnboarding,
                         onAnnounce = { vm.announce(it) }
                     )
                 }

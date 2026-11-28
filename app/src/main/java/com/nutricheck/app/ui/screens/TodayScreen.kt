@@ -175,56 +175,138 @@ fun TodayScreen(
             }
         }
 
-        // Großer, barrierefreier Button: Tagesstatus vorlesen (Deutsch TTS)
+        // 1. OBEN: Mahlzeiten (Frühstück, Mittagessen, Abendbrot, Zwischendurch)
         item {
-            Button(
-                onClick = onToggleSpeakDailyStatus,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .semantics {
-                        stateDescription = if (isSpeakingStatus) "Vorlesen aktiv" else "Bereit zum Vorlesen"
-                        contentDescription = if (isSpeakingStatus) {
-                            "Vorlesen des Tagesstatus stoppen"
+            Text(
+                text = "Mahlzeiten",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+
+        MealType.entries.forEach { mealType ->
+            item(key = mealType.name) {
+                val typeMeals = meals.filter { it.meal.mealTypeEnum() == mealType }
+                val typeTotals = typeMeals.fold(NutrientProfile()) { acc, m -> acc + m.totalNutrients }
+                val lastMealForType = latestMealsByType[mealType]
+
+                Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics(mergeDescendants = true) {
+                                    heading()
+                                    contentDescription = "${mealType.label}: ${typeTotals.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(typeTotals.fiber)} Gramm Ballaststoffe, ${typeMeals.size} Einträge."
+                                }
+                        ) {
+                            Text(
+                                text = mealType.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${typeTotals.calories.roundToInt()} kcal · ${OptimalCheckEngine.formatVal(typeTotals.fiber)} g Ballaststoffe",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onAddMealForType(mealType) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Neuen Eintrag zu ${mealType.label} hinzufügen" }
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Hinzufügen")
+                            }
+
+                            if (lastMealForType != null) {
+                                OutlinedButton(
+                                    onClick = { onCopyLastMealForType(lastMealForType, mealType) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = "Letzte Mahlzeit kopieren für ${mealType.label}: ${lastMealForType.meal.title}. Öffnet im Editor zum Anpassen."
+                                        }
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Letztes: ${lastMealForType.meal.title.take(18)}")
+                                }
+                            }
+                        }
+
+                        if (typeMeals.isEmpty()) {
+                            Text(
+                                text = "Noch nichts eingetragen.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else {
-                            "Tagesstatus vorlesen. Liest Kalorien, Ballaststoffe, Wasser, Optimal-Score und die zwei wichtigsten Tipps auf Deutsch vor."
+                            typeMeals.forEach { m ->
+                                HorizontalDivider()
+                                MealRowItem(
+                                    meal = m,
+                                    onEdit = { onEditMeal(m.meal.id) },
+                                    onDelete = { onDeleteMeal(m.meal.id) }
+                                )
+                            }
                         }
                     }
-            ) {
-                Icon(
-                    imageVector = if (isSpeakingStatus) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = if (isSpeakingStatus) "Vorlesen stoppen" else "Tagesstatus vorlesen",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            FilledTonalButton(
-                onClick = onOpenVoiceInput,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .semantics {
-                        contentDescription = "Essen einfach sagen oder schreiben. Mit Spracheingabe und automatischen kurzen Rückfragen."
-                    }
+        }
+
+        // Schneller Einstieg: Spracheingabe & Eigene Rezepte
+        item {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Mic,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Essen einfach sagen oder schreiben",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                FilledTonalButton(
+                    onClick = onOpenVoiceInput,
+                    modifier = Modifier
+                        .heightIn(min = 50.dp)
+                        .semantics {
+                            contentDescription = "Essen einfach sagen oder schreiben. Mit Spracheingabe und automatischen kurzen Rückfragen."
+                        }
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sagen / Schreiben")
+                }
+                OutlinedButton(
+                    onClick = onOpenRecipes,
+                    modifier = Modifier
+                        .heightIn(min = 50.dp)
+                        .semantics {
+                            contentDescription = "Eigene Rezepte und Lieblingsmahlzeiten öffnen."
+                        }
+                ) {
+                    Icon(Icons.Default.Book, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Rezepte")
+                }
             }
+        }
+
+        // 2. DARUNTER: Alle Anzeigen (Optimal-Check, Kalorien, Ballaststoffe, Makros, Wasser & Tipps)
+        item {
+            Text(
+                text = "Alle Anzeigen & Optimal-Check",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
         }
 
         // Optimal-Check & Tages-Zusammenfassung
@@ -358,6 +440,29 @@ fun TodayScreen(
                         }
                     }
 
+                    Button(
+                        onClick = onToggleSpeakDailyStatus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .semantics {
+                                stateDescription = if (isSpeakingStatus) "Vorlesen aktiv" else "Bereit zum Vorlesen"
+                                contentDescription = if (isSpeakingStatus) {
+                                    "Vorlesen des Tagesstatus stoppen"
+                                } else {
+                                    "Tagesstatus vorlesen. Liest Kalorien, Ballaststoffe, Wasser, Optimal-Score und die zwei wichtigsten Tipps auf Deutsch vor."
+                                }
+                            }
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeakingStatus) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isSpeakingStatus) "Vorlesen stoppen" else "Tagesstatus vorlesen")
+                    }
+
                     OutlinedButton(
                         onClick = onOpenAnalysis,
                         modifier = Modifier
@@ -368,26 +473,6 @@ fun TodayScreen(
                     }
                 }
             }
-        }
-
-        // Automatische konkrete Lebensmittel-Vorschläge für heute fehlende Nährstoffe
-        if (summary.report.foodSuggestions.isNotEmpty()) {
-            item {
-                SmartFoodSuggestionsCard(
-                    title = "Smarte Lebensmittel-Ideen für heute",
-                    suggestions = summary.report.foodSuggestions.take(2),
-                    cardBorder = cardBorder
-                )
-            }
-        }
-
-        // Transparente „Ehrlichkeit & Genauigkeit“-Anzeige
-        item {
-            HonestyMetricsCard(
-                honesty = summary.honesty,
-                simpleLanguage = simpleLanguage,
-                cardBorder = cardBorder
-            )
         }
 
         // Wasser-Tracker
@@ -455,111 +540,24 @@ fun TodayScreen(
             }
         }
 
-        // Schnellzugriff: Eigene Rezepte & Lieblingsmahlzeiten
-        item {
-            OutlinedButton(
-                onClick = onOpenRecipes,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .semantics {
-                        contentDescription = "Eigene Rezepte und Lieblingsmahlzeiten öffnen. Mit einem Tipp als Portion eintragen."
-                    }
-            ) {
-                Icon(Icons.Default.Book, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Eigene Rezepte & Favoriten (1-Tipp-Portion)")
+        // Automatische konkrete Lebensmittel-Vorschläge für heute fehlende Nährstoffe
+        if (summary.report.foodSuggestions.isNotEmpty()) {
+            item {
+                SmartFoodSuggestionsCard(
+                    title = "Smarte Lebensmittel-Ideen für heute",
+                    suggestions = summary.report.foodSuggestions.take(2),
+                    cardBorder = cardBorder
+                )
             }
         }
 
-        // Mahlzeiten: Frühstück, Mittagessen, Abendbrot, Snacks
+        // Transparente „Ehrlichkeit & Genauigkeit“-Anzeige
         item {
-            Text(
-                text = "Mahlzeiten",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() }
+            HonestyMetricsCard(
+                honesty = summary.honesty,
+                simpleLanguage = simpleLanguage,
+                cardBorder = cardBorder
             )
-        }
-
-        MealType.entries.forEach { mealType ->
-            item(key = mealType.name) {
-                val typeMeals = meals.filter { it.meal.mealTypeEnum() == mealType }
-                val typeTotals = typeMeals.fold(NutrientProfile()) { acc, m -> acc + m.totalNutrients }
-                val lastMealForType = latestMealsByType[mealType]
-
-                Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics(mergeDescendants = true) {
-                                    heading()
-                                    contentDescription = "${mealType.label}: ${typeTotals.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(typeTotals.fiber)} Gramm Ballaststoffe, ${typeMeals.size} Einträge."
-                                }
-                        ) {
-                            Text(
-                                text = mealType.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${typeTotals.calories.roundToInt()} kcal · ${OptimalCheckEngine.formatVal(typeTotals.fiber)} g Ballaststoffe",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = { onAddMealForType(mealType) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics { contentDescription = "Neuen Eintrag zu ${mealType.label} hinzufügen" }
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Hinzufügen")
-                            }
-
-                            if (lastMealForType != null) {
-                                OutlinedButton(
-                                    onClick = { onCopyLastMealForType(lastMealForType, mealType) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .semantics {
-                                            contentDescription = "Letzte Mahlzeit kopieren für ${mealType.label}: ${lastMealForType.meal.title}. Öffnet im Editor zum Anpassen."
-                                        }
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Letztes: ${lastMealForType.meal.title.take(18)}")
-                                }
-                            }
-                        }
-
-                        if (typeMeals.isEmpty()) {
-                            Text(
-                                text = "Noch nichts eingetragen.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            typeMeals.forEach { m ->
-                                HorizontalDivider()
-                                MealRowItem(
-                                    meal = m,
-                                    onEdit = { onEditMeal(m.meal.id) },
-                                    onDelete = { onDeleteMeal(m.meal.id) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -4,7 +4,7 @@ enum class MealType(val label: String, val sortOrder: Int) {
     BREAKFAST("Frühstück", 0),
     LUNCH("Mittagessen", 1),
     DINNER("Abendbrot", 2),
-    SNACK("Snacks", 3)
+    SNACK("Zwischendurch", 3)
 }
 
 enum class MealSource(val label: String) {
