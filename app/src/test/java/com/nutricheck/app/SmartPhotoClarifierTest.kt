@@ -1,6 +1,7 @@
 package com.nutricheck.app
 
 import com.nutricheck.app.data.FoodCatalogSeed
+import com.nutricheck.app.data.remote.GeminiEndpointResolver
 import com.nutricheck.app.domain.SmartPhotoClarifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,5 +71,18 @@ class SmartPhotoClarifierTest {
         )
         assertFalse(plan.hasSpecificRecognition)
         assertTrue(plan.questions.isEmpty())
+    }
+
+    @Test
+    fun endpointResolverRoutesAqKeysToVertexAiExpressAndAizaToAiStudio() {
+        val aqUrls = GeminiEndpointResolver.resolveEndpoints("AQ.test_key_123")
+        assertEquals(2, aqUrls.size)
+        assertTrue(aqUrls.first().startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash"))
+        assertTrue(aqUrls.last().contains("gemini-2.0-flash"))
+
+        val aizaUrls = GeminiEndpointResolver.resolveEndpoints("AIzaTestKey123")
+        assertEquals(2, aizaUrls.size)
+        assertTrue(aizaUrls.first().startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash"))
+        assertTrue(GeminiEndpointResolver.resolveEndpoints("   ").isEmpty())
     }
 }

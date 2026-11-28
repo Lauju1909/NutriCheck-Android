@@ -154,9 +154,26 @@ data class PhotoAnalysisResult(
     val smartPlan: SmartPhotoPlan? = null
 )
 
+object GeminiEndpointResolver {
+    fun resolveEndpoints(apiKey: String): List<String> {
+        val trimmed = apiKey.trim()
+        if (trimmed.isBlank()) return emptyList()
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        return if (trimmed.startsWith("AQ.")) {
+            models.map { m ->
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/$m:generateContent"
+            }
+        } else {
+            models.map { m ->
+                "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent"
+            }
+        }
+    }
+}
+
 /**
  * 100 % kostenlose On-Device Foto-Analyse mit Google ML Kit (offline) + Deutsch-Mapping
- * + optionaler kostenloser Gemini Free-Tier-Modus mit strukturiertem JSON-Format.
+ * + optionaler kostenloser Gemini-Modus (unterstützt AIza... & AQ. Vertex AI Express Keys).
  */
 class PhotoFoodAnalyzer(private val context: Context) {
 
@@ -227,38 +244,55 @@ class PhotoFoodAnalyzer(private val context: Context) {
     }
 
     private suspend fun runOptionalGeminiFreeStructured(uri: Uri, apiKey: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val bodyJson = JSONObject().apply {
-                put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray()
+        val trimmedKey = apiKey.trim()
+        val endpoints = GeminiEndpointResolver.resolveEndpoints(trimmedKey)
+        if (endpoints.isEmpty()) return@withContext null
+
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull() ?: return@withContext null
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+        val bodyJson = JSONObject().apply {
+            put("contents", JSONArray().put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray()
                         .put(JSONObject().put("text", GeminiPhotoParser.STRUCTURED_PROMPT))
-                        .put(JSONObject().put("inline_data", JSONObject()
-                            .put("mime_type", "image/jpeg")
+                        .put(JSONObject().put("inlineData", JSONObject()
+                            .put("mimeType", "image/jpeg")
                             .put("data", b64)))
                     )
-                ))
-                put("generationConfig", JSONObject().apply {
-                    put("responseMimeType", "application/json")
-                    put("temperature", 0.2)
-                })
-            }
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey")
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val json = JSONObject(resp.body?.string() ?: return@use null)
-                json.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    ?.trim()
-            }
-        }.getOrNull()
+                }
+            ))
+            put("generationConfig", JSONObject().apply {
+                put("responseMimeType", "application/json")
+                put("temperature", 0.2)
+            })
+        }
+        val payload = bodyJson.toString()
+
+        for (endpoint in endpoints) {
+            val result = runCatching {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("x-goog-api-key", trimmedKey)
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val json = JSONObject(resp.body?.string() ?: return@use null)
+                    json.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")
+                        ?.trim()
+                }
+            }.getOrNull()
+            if (!result.isNullOrBlank()) return@withContext result
+        }
+        null
     }
 }
