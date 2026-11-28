@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -153,6 +154,56 @@ fun ProfileScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        // KI-Fotoerkennung (API-Key) ganz oben und sofort auffindbar!
+        item {
+            val trimmedKey = geminiKey.trim()
+            val statusText = when {
+                trimmedKey.startsWith("AQ.") -> "✓ KI aktiv (Vertex AI Express · gemini-2.5-flash)"
+                trimmedKey.isNotBlank() -> "✓ KI aktiv (Google AI Studio · gemini-2.5-flash)"
+                else -> "Offline-Modus (kein Key eingetragen)"
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.6f)),
+                border = cardBorder
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "KI-Fotoerkennung (API-Key)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = geminiKey,
+                        onValueChange = { geminiKey = it },
+                        label = { Text("KI-API-Key eintragen (AQ.... oder AIza...)") },
+                        supportingText = {
+                            Text("Bleibt 100 % privat auf deinem Gerät. Mit Key laufen Foto-Erkennung und Rückfragen direkt über Gemini 2.5 Flash.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onSaveProfile(profile.copy(geminiApiKey = geminiKey.trim()))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("KI-API-Key speichern")
+                    }
+                }
+            }
         }
 
         // Barrierefreiheit-Einstellungen (Extra hoher Kontrast + Einfache Sprache)
@@ -349,17 +400,6 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
             }
-        }
-
-        item {
-            OutlinedTextField(
-                value = geminiKey,
-                onValueChange = { geminiKey = it },
-                label = { Text("Optionaler kostenloser Gemini-API-Key (freiwillig)") },
-                supportingText = { Text("Die App funktioniert komplett ohne Key zu 100 % kostenlos offline. Mit kostenlosem Key erkennt die Foto-Analyse strukturierte Zutaten + Rückfragen.") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
 
         item {

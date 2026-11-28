@@ -1,5 +1,6 @@
 package com.nutricheck.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -47,6 +48,7 @@ import com.nutricheck.app.ui.screens.AnalysisScreen
 import com.nutricheck.app.ui.screens.BarcodeScannerScreen
 import com.nutricheck.app.ui.screens.DishWizardScreen
 import com.nutricheck.app.ui.screens.MealEditorScreen
+import com.nutricheck.app.ui.screens.OnboardingScreen
 import com.nutricheck.app.ui.screens.ProfileScreen
 import com.nutricheck.app.ui.screens.RecipesScreen
 import com.nutricheck.app.ui.screens.TodayScreen
@@ -77,9 +79,28 @@ private object Routes {
 
 @Composable
 fun NutriCheckAppRoot(vm: NutriViewModel = viewModel()) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("nutricheck_prefs", Context.MODE_PRIVATE) }
+    var onboardingDone by remember { mutableStateOf(prefs.getBoolean("onboarding_done", false)) }
     val profile by vm.profile.collectAsStateWithLifecycle()
+
     NutriCheckTheme(highContrast = profile.highContrast) {
-        NutriCheckApp(vm = vm)
+        if (!onboardingDone) {
+            OnboardingScreen(
+                initialProfile = profile,
+                onComplete = { updated ->
+                    vm.saveProfile(updated)
+                    prefs.edit().putBoolean("onboarding_done", true).apply()
+                    onboardingDone = true
+                },
+                onSkip = {
+                    prefs.edit().putBoolean("onboarding_done", true).apply()
+                    onboardingDone = true
+                }
+            )
+        } else {
+            NutriCheckApp(vm = vm)
+        }
     }
 }
 
