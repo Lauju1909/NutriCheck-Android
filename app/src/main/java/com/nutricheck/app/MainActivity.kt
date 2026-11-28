@@ -269,7 +269,7 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         },
                         onPhotoCaptured = { uri, savedPath ->
                             wizardPhotoPath = savedPath
-                            vm.analyzePhoto(uri)
+                            vm.analyzePhoto(uri, savedPath)
                             navController.navigate(Routes.WIZARD)
                         },
                         onOpenBarcodeScanner = {
@@ -433,6 +433,7 @@ fun NutriCheckApp(vm: NutriViewModel = viewModel()) {
                         profile = profile,
                         targets = targets,
                         onSaveProfile = { vm.saveProfile(it) },
+                        onTestGeminiKey = { key, cb -> vm.testGeminiConnection(key, cb) },
                         onExportBackup = { cb -> vm.exportBackup(cb) },
                         onImportBackup = { raw, replace, cb -> vm.importBackup(raw, replace, cb) },
                         onExportDoctorCsv = { cb -> vm.exportDoctorCsv(cb) },

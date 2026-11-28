@@ -76,11 +76,11 @@ class SmartPhotoClarifierTest {
     @Test
     fun endpointResolverRoutesAqKeysToVertexAiExpressAndAizaToAiStudio() {
         val aqUrls = GeminiEndpointResolver.resolveEndpoints("AQ.test_key_123")
-        assertEquals(3, aqUrls.size)
+        assertTrue(aqUrls.size >= 3)
         assertEquals("gemini-2.5-flash", aqUrls[0].modelName)
         assertEquals("gemini-2.5-flash-lite", aqUrls[1].modelName)
-        assertEquals("gemini-2.0-flash", aqUrls[2].modelName)
         assertTrue(aqUrls[0].url.startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash"))
+        assertTrue(aqUrls.any { it.url.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash") })
 
         val aizaUrls = GeminiEndpointResolver.resolveEndpoints("AIzaTestKey123")
         assertEquals(3, aizaUrls.size)

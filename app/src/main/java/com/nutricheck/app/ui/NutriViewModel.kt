@@ -678,17 +678,29 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun analyzePhoto(uri: Uri) {
+    fun analyzePhoto(uri: Uri, localFilePath: String? = null) {
         viewModelScope.launch {
             _isAnalyzingPhoto.value = true
             _photoAnalysis.value = null
-            val res = photoAnalyzer.analyzePhoto(uri, profile.value.geminiApiKey, catalog.value)
+            // Immer direkt frisch aus der Datenbank lesen, damit der gespeicherte API-Key garantiert ankommt
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val res = photoAnalyzer.analyzePhoto(uri, freshKey, catalog.value, localFilePath)
             _photoAnalysis.value = res
             _isAnalyzingPhoto.value = false
-            announce(
-                message = "Foto ausgewertet. Bitte wähle das passende Gericht und prüfe die Zutaten.",
-                shortMessage = "Foto ausgewertet. Bitte Zutaten bestätigen."
-            )
+            val msg = if (res.usedModel != null) {
+                "Foto mit KI (${res.usedModel}) ausgewertet. Bitte prüfe die Zutaten."
+            } else {
+                "Foto ausgewertet. Bitte prüfe die Zutaten."
+            }
+            announce(message = msg, shortMessage = msg)
+        }
+    }
+
+    fun testGeminiConnection(apiKey: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val result = photoAnalyzer.testApiKey(apiKey)
+            announce(result)
+            onResult(result)
         }
     }
 

@@ -72,6 +72,8 @@ class NutriRepository(
     fun observeProfile(): Flow<UserProfileEntity> =
         dao.observeProfile().map { it ?: UserProfileEntity() }
 
+    suspend fun getProfileOnce(): UserProfileEntity = dao.getProfileOnce() ?: UserProfileEntity()
+
     fun observeCatalog(): Flow<List<FoodCatalogEntity>> = dao.observeAllCatalog()
 
     fun observeRecipes(): Flow<List<RecipeWithIngredients>> = dao.observeAllRecipes()

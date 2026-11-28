@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import java.io.ByteArrayOutputStream
+import java.io.File
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
@@ -174,18 +175,21 @@ object GeminiEndpointResolver {
     fun resolveEndpoints(apiKey: String): List<GeminiEndpoint> {
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return emptyList()
+        val encodedKey = URLEncoder.encode(trimmed, "UTF-8")
         return if (trimmed.startsWith("AQ.")) {
-            preferredModels.map { m ->
-                GeminiEndpoint(
-                    modelName = m,
-                    url = "https://aiplatform.googleapis.com/v1/publishers/google/models/$m:generateContent"
-                )
-            }
+            // AQ.-Keys: zuerst Vertex AI Express Mode, dann AI Studio als Fallback
+            listOf(
+                GeminiEndpoint("gemini-2.5-flash", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$encodedKey"),
+                GeminiEndpoint("gemini-2.5-flash-lite", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey"),
+                GeminiEndpoint("gemini-2.0-flash", "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$encodedKey"),
+                GeminiEndpoint("gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey"),
+                GeminiEndpoint("gemini-2.5-flash-lite", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey")
+            )
         } else {
             preferredModels.map { m ->
                 GeminiEndpoint(
                     modelName = m,
-                    url = "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent"
+                    url = "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$encodedKey"
                 )
             }
         }
@@ -208,14 +212,15 @@ class PhotoFoodAnalyzer(private val context: Context) {
     suspend fun analyzePhoto(
         uri: Uri,
         optionalGeminiKey: String,
-        catalog: List<FoodCatalogEntity> = FoodCatalogSeed.items
+        catalog: List<FoodCatalogEntity> = FoodCatalogSeed.items,
+        localFilePath: String? = null
     ): PhotoAnalysisResult {
         val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
         val trimmedKey = optionalGeminiKey.trim()
 
         // 1. KI-Priorität: Wenn ein Key hinterlegt ist, zuerst direkt über Gemini erkennen & nachfragen!
         if (trimmedKey.isNotBlank()) {
-            val (modelUsed, rawGemini, errorMsg) = runOptionalGeminiFreeStructured(uri, trimmedKey)
+            val (modelUsed, rawGemini, errorMsg) = runOptionalGeminiFreeStructured(uri, localFilePath, trimmedKey)
             if (rawGemini != null) {
                 val structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
                 if (structuredResult != null) {
@@ -247,6 +252,11 @@ class PhotoFoodAnalyzer(private val context: Context) {
             val rawLabels = runOnDeviceLabeling(uri)
             val mapped = FoodLabelMapper.mapLabels(rawLabels, effectiveCatalog)
             val smartPlan = SmartPhotoClarifier.buildPlan(rawLabels, mapped.germanLabels, null, effectiveCatalog)
+            val fallbackReason = errorMsg ?: if (rawGemini != null) {
+                "KI-Antwort hatte ein unerwartetes Format – Offline-Erkennung genutzt."
+            } else {
+                "KI war gerade nicht erreichbar – Offline-Erkennung genutzt."
+            }
             return PhotoAnalysisResult(
                 detectedLabels = rawLabels,
                 germanLabels = mapped.germanLabels,
@@ -254,7 +264,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
                 suggestedCatalogItems = mapped.suggestedCatalogItems,
                 smartPlan = smartPlan,
                 usedModel = null,
-                aiFallbackNote = errorMsg ?: "KI war gerade nicht erreichbar – Offline-Erkennung wurde verwendet."
+                aiFallbackNote = fallbackReason
             )
         }
 
@@ -296,8 +306,50 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }
     }
 
-    private fun loadCompressedJpegBytes(uri: Uri, maxDim: Int = 1024): ByteArray? = runCatching {
-        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+    suspend fun testApiKey(apiKey: String): String = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isBlank()) return@withContext "Bitte zuerst einen API-Key eintragen."
+        val endpoints = GeminiEndpointResolver.resolveEndpoints(trimmed)
+        val bodyJson = JSONObject().apply {
+            put("contents", JSONArray().put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", "Antworte nur mit OK")))
+                }
+            ))
+        }.toString()
+
+        var lastErr = "Keine Verbindung zur KI möglich."
+        for (ep in endpoints) {
+            try {
+                val req = Request.Builder()
+                    .url(ep.url)
+                    .header("x-goog-api-key", trimmed)
+                    .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val respText = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        return@withContext "✓ Verbindung erfolgreich! Aktives KI-Modell: ${ep.modelName}"
+                    }
+                    val detail = runCatching {
+                        JSONObject(respText).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("").take(120)
+                    lastErr = "Fehler HTTP ${resp.code}${if (detail.isNotBlank()) ": $detail" else ""}"
+                }
+            } catch (e: Exception) {
+                lastErr = "Netzwerkfehler: ${e.localizedMessage ?: "Keine Internetverbindung"}"
+            }
+        }
+        "KI-Test fehlgeschlagen ($lastErr)"
+    }
+
+    private fun loadCompressedJpegBytes(uri: Uri, localFilePath: String?, maxDim: Int = 1024): ByteArray? = runCatching {
+        val rawBytes = if (!localFilePath.isNullOrBlank() && File(localFilePath).exists()) {
+            File(localFilePath).readBytes()
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } ?: return@runCatching null
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
         if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching rawBytes
@@ -326,12 +378,13 @@ class PhotoFoodAnalyzer(private val context: Context) {
 
     private suspend fun runOptionalGeminiFreeStructured(
         uri: Uri,
+        localFilePath: String?,
         apiKey: String
     ): Triple<String?, String?, String?> = withContext(Dispatchers.IO) {
         val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
         if (endpoints.isEmpty()) return@withContext Triple(null, null, null)
 
-        val bytes = loadCompressedJpegBytes(uri) ?: return@withContext Triple(
+        val bytes = loadCompressedJpegBytes(uri, localFilePath) ?: return@withContext Triple(
             null, null, "Foto konnte nicht gelesen werden – Offline-Erkennung genutzt."
         )
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)

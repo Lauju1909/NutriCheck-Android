@@ -60,6 +60,7 @@ fun ProfileScreen(
     profile: UserProfileEntity,
     targets: DailyTargets,
     onSaveProfile: (UserProfileEntity) -> Unit,
+    onTestGeminiKey: (String, (String) -> Unit) -> Unit,
     onExportBackup: ((String) -> Unit) -> Unit,
     onImportBackup: (String, Boolean, (Result<String>) -> Unit) -> Unit,
     onExportDoctorCsv: ((String) -> Unit) -> Unit,
@@ -78,6 +79,8 @@ fun ProfileScreen(
     var customFiberText by remember(profile) { mutableStateOf(profile.customFiber?.roundToInt()?.toString().orEmpty()) }
     var customKcalText by remember(profile) { mutableStateOf(profile.customCalories?.roundToInt()?.toString().orEmpty()) }
     var geminiKey by remember(profile) { mutableStateOf(profile.geminiApiKey) }
+    var geminiTestResult by remember { mutableStateOf<String?>(null) }
+    var isTestingGemini by remember { mutableStateOf(false) }
 
     var pendingJsonToSave by remember { mutableStateOf<String?>(null) }
     var pendingCsvToSave by remember { mutableStateOf<String?>(null) }
@@ -201,6 +204,31 @@ fun ProfileScreen(
                             .heightIn(min = 48.dp)
                     ) {
                         Text("KI-API-Key speichern")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isTestingGemini = true
+                            geminiTestResult = "Teste Verbindung zur KI…"
+                            onSaveProfile(profile.copy(geminiApiKey = geminiKey.trim()))
+                            onTestGeminiKey(geminiKey.trim()) { res ->
+                                isTestingGemini = false
+                                geminiTestResult = res
+                            }
+                        },
+                        enabled = geminiKey.trim().isNotBlank() && !isTestingGemini,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(if (isTestingGemini) "Teste KI-Verbindung…" else "KI-Verbindung testen")
+                    }
+                    geminiTestResult?.let { testMsg ->
+                        Text(
+                            text = testMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (testMsg.startsWith("✓")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
