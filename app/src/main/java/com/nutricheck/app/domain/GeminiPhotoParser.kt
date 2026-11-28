@@ -15,7 +15,8 @@ data class AiRecognizedIngredient(
 data class AiFollowUpOption(
     val label: String,
     val catalogHint: String,
-    val grams: Double
+    val grams: Double,
+    val fallbackItem: FoodCatalogEntity? = null
 )
 
 data class AiFollowUpQuestion(
@@ -59,25 +60,51 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in genau diesem Format (ohne Markdow
 {
   "dishName": "Kurzer deutscher Gerichtsname",
   "templateId": "eine von: noodle_soup, stew, cream_soup, pasta_dish, pan_fry, casserole, pizza_flammkuchen, wrap_doener, bread_meal, porridge_smoothie, muesli_bowl, salad_bowl, warm_plate, snacks",
-  "confidenceNote": "1 kurzer Satz auf Deutsch, was sichtbar ist und was unsicher ist (z. B. Nudelsorte, Öl oder Soße).",
+  "confidenceNote": "1 kurzer Satz auf Deutsch, was genau auf dem Foto zu sehen ist und was ggf. unklar ist.",
   "ingredients": [
-    {"name": "Deutscher Zutatenname", "grams": 120, "uncertain": false}
+    {
+      "name": "Deutscher Zutatenname",
+      "grams": 120,
+      "uncertain": false,
+      "calPer100g": 130,
+      "proteinPer100g": 4.5,
+      "carbsPer100g": 24.0,
+      "fatPer100g": 1.2,
+      "fiberPer100g": 2.5,
+      "sugarPer100g": 1.0,
+      "saltPer100g": 0.4
+    }
   ],
   "followUpQuestions": [
     {
       "question": "Kurze einfache Rückfrage zu einer unsicheren Zutat?",
       "options": [
-        {"label": "Option A", "catalogHint": "Vollkornnudeln", "grams": 150},
-        {"label": "Option B", "catalogHint": "Weizennudeln", "grams": 150}
+        {"label": "Vollkornnudeln", "catalogHint": "Vollkornnudeln (gekocht)", "grams": 150, "calPer100g": 128, "proteinPer100g": 5.3, "carbsPer100g": 23.0, "fatPer100g": 1.1, "fiberPer100g": 4.8, "sugarPer100g": 0.8, "saltPer100g": 0.1},
+        {"label": "Weizennudeln", "catalogHint": "Weizennudeln (gekocht)", "grams": 150, "calPer100g": 138, "proteinPer100g": 4.5, "carbsPer100g": 27.0, "fatPer100g": 0.9, "fiberPer100g": 1.4, "sugarPer100g": 0.6, "saltPer100g": 0.1}
       ]
     }
   ]
 }
 Regeln:
-1. Liste unter "ingredients" genau das auf, was du auf dem Foto erkennst ("uncertain": false für eindeutig sichtbare Zutaten).
-2. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt (z. B. Weizen- vs. Vollkornnudeln, Gemüse- vs. Hühnerbrühe, Joghurt vs. Quark). Wenn alles eindeutig ist (z. B. ein einzelner Apfel), gib "followUpQuestions": [] zurück!
-3. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können – niemals unpassende Gerichte oder Fantasie-Optionen.
+1. JEDE einzelne Zutat oder Speise, die du in "confidenceNote" erwähnst oder auf dem Foto siehst, MUSS auch als eigener Eintrag in "ingredients" stehen – nichts weglassen!
+2. Gib für jede Zutat realistische Nährwerte pro 100 g an (besonders Ballaststoffe fiberPer100g).
+3. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt (z. B. Weizen- vs. Vollkornnudeln, Gemüse- vs. Hühnerbrühe, Joghurt vs. Quark). Wenn alles eindeutig ist, gib "followUpQuestions": [] zurück.
+4. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können.
 """
+
+    fun buildRefinementPrompt(previousDish: String, previousIngredientsSummary: String, userCorrection: String): String = """
+Der Nutzer korrigiert deine vorherige Foto-Analyse in einer ehrlichen Ernährungs-App.
+Vorher erkanntes Gericht: $previousDish
+Vorherige Zutaten: $previousIngredientsSummary
+Korrektur des Nutzers (per Sprache oder Text): "$userCorrection"
+
+Aufgabe:
+Gleiche die Korrektur des Nutzers SORGFÄLTIG noch einmal direkt mit dem Foto ab!
+- Übernimm berechtigte Korrekturen (z. B. Vollkorn statt Weizen, korrigierte Mengen, vergessene Zutaten wie Öl/Soße/Belag, falsch erkannte Speisen).
+- Wenn etwas offensichtlich nicht zum Foto passt, erwähne es freundlich in "confidenceNote" und stelle ggf. eine kurze Rückfrage.
+- Antworte AUSSCHLIESSLICH mit gültigem JSON im exakt gleichen Format wie bei der Erst-Analyse:
+$STRUCTURED_PROMPT
+""".trimIndent()
 
     fun parseStructuredResponse(
         rawText: String,
@@ -100,7 +127,7 @@ Regeln:
                     if (name.isBlank()) continue
                     val grams = obj.optDouble("grams", 100.0).takeIf { !it.isNaN() && it > 0 } ?: 100.0
                     val uncertain = obj.optBoolean("uncertain", false)
-                    val matched = matchCatalogItem(name, catalog)
+                    val matched = matchCatalogItem(name, catalog) ?: buildFallbackCatalogItem(name, grams, obj)
                     ingredients.add(
                         AiRecognizedIngredient(
                             name = name,
@@ -127,7 +154,16 @@ Regeln:
                         if (label.isBlank()) continue
                         val hint = oObj.optString("catalogHint").trim().ifBlank { label }
                         val grams = oObj.optDouble("grams", 100.0).takeIf { !it.isNaN() && it > 0 } ?: 100.0
-                        opts.add(AiFollowUpOption(label = label, catalogHint = hint, grams = grams.coerceIn(5.0, 1500.0)))
+                        val isNone = label.lowercase().startsWith("ohne ") || label.lowercase() == "nichts"
+                        val fallbackItem = if (isNone) null else (matchCatalogItem(hint, catalog) ?: buildFallbackCatalogItem(label, grams, oObj))
+                        opts.add(
+                            AiFollowUpOption(
+                                label = label,
+                                catalogHint = hint,
+                                grams = grams.coerceIn(5.0, 1500.0),
+                                fallbackItem = fallbackItem
+                            )
+                        )
                     }
                     if (opts.isNotEmpty()) {
                         questions.add(AiFollowUpQuestion(id = "ai_q_$i", question = question, options = opts))
@@ -166,6 +202,30 @@ Regeln:
             .filter { it.second > 0 }
             .maxByOrNull { it.second }
             ?.first
+    }
+
+    private fun buildFallbackCatalogItem(name: String, defaultGrams: Double, obj: JSONObject): FoodCatalogEntity {
+        val protein = obj.optDouble("proteinPer100g", 4.0).takeIf { !it.isNaN() && it >= 0 } ?: 4.0
+        val carbs = obj.optDouble("carbsPer100g", 12.0).takeIf { !it.isNaN() && it >= 0 } ?: 12.0
+        val fat = obj.optDouble("fatPer100g", 3.5).takeIf { !it.isNaN() && it >= 0 } ?: 3.5
+        val fiber = obj.optDouble("fiberPer100g", 2.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(45.0) ?: 2.0
+        val sugar = obj.optDouble("sugarPer100g", 2.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(carbs) ?: 2.0
+        val salt = obj.optDouble("saltPer100g", 0.4).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(15.0) ?: 0.4
+        val computedKcal = (protein * 4.0) + (carbs * 4.0) + (fat * 9.0) + (fiber * 2.0)
+        val rawKcal = obj.optDouble("calPer100g", computedKcal).takeIf { !it.isNaN() && it > 0 } ?: computedKcal
+        return FoodCatalogEntity(
+            name = name,
+            category = "Foto-KI-Erkennung",
+            defaultPortionGrams = defaultGrams.coerceIn(5.0, 1500.0),
+            calPer100g = rawKcal.coerceIn(0.0, 900.0),
+            proteinPer100g = protein.coerceAtMost(100.0),
+            carbsPer100g = carbs.coerceAtMost(100.0),
+            fatPer100g = fat.coerceAtMost(100.0),
+            satFatPer100g = (fat * 0.3).coerceAtMost(fat),
+            fiberPer100g = fiber,
+            sugarPer100g = sugar,
+            saltPer100g = salt
+        )
     }
 
     private fun extractJsonObject(raw: String): String? {

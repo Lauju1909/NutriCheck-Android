@@ -3,7 +3,9 @@ package com.nutricheck.app
 import com.nutricheck.app.data.FoodCatalogSeed
 import com.nutricheck.app.data.local.UserProfileEntity
 import com.nutricheck.app.domain.GeminiExtrasParser
+import com.nutricheck.app.domain.GeminiPhotoParser
 import com.nutricheck.app.domain.OptimalCheckEngine
+import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientProfile
 import org.junit.Assert.assertEquals
@@ -76,8 +78,32 @@ class GeminiExtrasParserTest {
         val targets = OptimalCheckEngine.calculateDailyTargets(UserProfileEntity())
         val totals = NutrientProfile(calories = 1100.0, fiber = 12.0, protein = 45.0)
         val report = OptimalCheckEngine.evaluate(totals, 1000, targets)
-        val prompt = GeminiExtrasParser.buildCoachPrompt(totals, 1000, targets, report, simpleLanguage = true)
+        val prompt = GeminiExtrasParser.buildCoachPrompt(
+            totals, 1000, targets, report, simpleLanguage = true, dietaryPreferences = "Vegan, Keine Nüsse"
+        )
         assertTrue(prompt.contains("Ballaststoffe"))
         assertTrue(prompt.contains("einfacher Sprache"))
+        assertTrue(prompt.contains("Vegan, Keine Nüsse"))
+    }
+
+    @Test
+    fun geminiPhotoParserNeverDropsIngredientsNotInLocalCatalog() {
+        val json = """
+            {
+              "dishName": "Kartoffelspalten mit Kräuterquark",
+              "templateId": "warm_plate",
+              "confidenceNote": "Zu sehen sind Kartoffelspalten und ein Dip.",
+              "ingredients": [
+                {"name": "Rosmarin-Kartoffelspalten", "grams": 220, "uncertain": false, "calPer100g": 135, "proteinPer100g": 2.4, "carbsPer100g": 21.0, "fatPer100g": 4.2, "fiberPer100g": 2.8, "sugarPer100g": 1.0, "saltPer100g": 0.6}
+              ],
+              "followUpQuestions": []
+            }
+        """.trimIndent()
+        val parsed = GeminiPhotoParser.parseStructuredResponse(json, FoodCatalogSeed.items)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.recognizedIngredients.size)
+        assertNotNull("Auch unbekannte Speisen dürfen nicht verschluckt werden", parsed.recognizedIngredients.first().matchedCatalogItem)
+        val plan = SmartPhotoClarifier.buildPlan(emptyList(), emptyList(), parsed, FoodCatalogSeed.items)
+        assertEquals(1, plan.recognizedItems.count { it.isCertain && it.catalogItem != null })
     }
 }

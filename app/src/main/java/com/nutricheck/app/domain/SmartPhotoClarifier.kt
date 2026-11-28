@@ -12,7 +12,8 @@ data class RecognizedPhotoItem(
 data class PhotoClarificationOption(
     val label: String,
     val catalogName: String?, // null = z. B. "Ohne Soße" / "Ohne Dressing"
-    val grams: Double
+    val grams: Double,
+    val directItem: FoodCatalogEntity? = null
 )
 
 data class PhotoClarificationQuestion(
@@ -117,11 +118,12 @@ object SmartPhotoClarifier {
                         question = q.question,
                         multiSelect = false,
                         options = q.options.map { opt ->
-                            val matched = GeminiPhotoParser.matchCatalogItem(opt.catalogHint, catalog)
+                            val matched = GeminiPhotoParser.matchCatalogItem(opt.catalogHint, catalog) ?: opt.fallbackItem
                             PhotoClarificationOption(
                                 label = opt.label,
                                 catalogName = matched?.name,
-                                grams = opt.grams
+                                grams = opt.grams,
+                                directItem = matched
                             )
                         }
                     )

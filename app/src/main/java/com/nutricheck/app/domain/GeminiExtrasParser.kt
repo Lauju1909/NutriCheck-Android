@@ -82,7 +82,8 @@ Regeln:
         waterMl: Int,
         targets: DailyTargets,
         report: OptimalReport,
-        simpleLanguage: Boolean
+        simpleLanguage: Boolean,
+        dietaryPreferences: String = ""
     ): String {
         val missingFiber = (targets.nutrients.fiber - totals.fiber).coerceAtLeast(0.0)
         val remainingKcal = (targets.nutrients.calories - totals.calories).roundToInt()
@@ -94,6 +95,11 @@ Regeln:
         val highNutrients = report.evaluations
             .filter { it.isUpperLimit && it.status != com.nutricheck.app.model.NutrientStatus.OPTIMAL }
             .joinToString(", ") { "${it.label} (${OptimalCheckEngine.formatVal(it.actual)}/max ${OptimalCheckEngine.formatVal(it.target)} ${it.unit})" }
+        val prefLine = if (dietaryPreferences.isNotBlank()) {
+            "\n- WICHTIGE Allergien & Vorlieben (STRIKT einhalten!): $dietaryPreferences"
+        } else {
+            ""
+        }
 
         return """
 Du bist ein freundlicher, ehrlicher deutscher Ernährungs-Coach in einer barrierefreien App.
@@ -104,7 +110,7 @@ Heutiger Stand des Nutzers:
 - Eiweiß: ${OptimalCheckEngine.formatVal(totals.protein)} von ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} g (fehlen ${OptimalCheckEngine.formatVal(missingProtein)} g)
 - Wasser: $waterMl von ${targets.waterMl} ml (fehlen $missingWater ml)
 - Niedrige Nährstoffe: ${lowNutrients.ifBlank { "keine" }}
-- Überschrittene Limits: ${highNutrients.ifBlank { "keine" }}
+- Überschrittene Limits: ${highNutrients.ifBlank { "keine" }}$prefLine
 
 Aufgabe:
 Gib 2 kurze, konkrete und alltagstaugliche deutsche Essens- oder Snack-Ideen (mit ungefähren Gramm-Angaben), die genau die heutigen Lücken (besonders Ballaststoffe!) sinnvoll schließen.

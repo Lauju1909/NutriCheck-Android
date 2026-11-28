@@ -135,6 +135,7 @@ fun NutriCheckApp(
     val latestMealsByType by vm.latestMealsByType.collectAsStateWithLifecycle()
     val recipes by vm.recipes.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
+    val dietaryPreferences by vm.dietaryPreferences.collectAsStateWithLifecycle()
     val catalog by vm.catalog.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
     val photoAnalysis by vm.photoAnalysis.collectAsStateWithLifecycle()
@@ -378,6 +379,9 @@ fun NutriCheckApp(
                         catalog = catalog,
                         mealType = pendingMealType,
                         onBack = { navController.popBackStack() },
+                        onRefinePhotoWithCorrection = { correction ->
+                            vm.refinePhotoWithCorrection(correction)
+                        },
                         onSaveDirectly = { title, source, photo, ingredients ->
                             vm.saveMealDirectly(
                                 title = title,
@@ -493,6 +497,8 @@ fun NutriCheckApp(
                     ProfileScreen(
                         profile = profile,
                         targets = targets,
+                        dietaryPreferences = dietaryPreferences,
+                        onSaveDietaryPreferences = { vm.saveDietaryPreferences(it) },
                         onSaveProfile = { vm.saveProfile(it) },
                         onTestGeminiKey = { key, cb -> vm.testGeminiConnection(key, cb) },
                         onExportBackup = { cb -> vm.exportBackup(cb) },

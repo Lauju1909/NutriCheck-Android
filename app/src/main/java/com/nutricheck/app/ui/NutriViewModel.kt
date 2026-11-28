@@ -689,7 +689,23 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val prefs = application.getSharedPreferences("nutricheck_prefs", android.content.Context.MODE_PRIVATE)
+    private val _dietaryPreferences = MutableStateFlow(prefs.getString("dietary_preferences", "").orEmpty())
+    val dietaryPreferences: StateFlow<String> = _dietaryPreferences.asStateFlow()
+
+    private var lastPhotoUri: Uri? = null
+    private var lastPhotoPath: String? = null
+
+    fun saveDietaryPreferences(value: String) {
+        val cleaned = value.trim()
+        prefs.edit().putString("dietary_preferences", cleaned).apply()
+        _dietaryPreferences.value = cleaned
+        announce("Allergien und Vorlieben gespeichert.")
+    }
+
     fun analyzePhoto(uri: Uri, localFilePath: String? = null) {
+        lastPhotoUri = uri
+        lastPhotoPath = localFilePath
         viewModelScope.launch {
             _isAnalyzingPhoto.value = true
             _photoAnalysis.value = null
@@ -704,6 +720,37 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                 "Foto ausgewertet. Bitte prüfe die Zutaten."
             }
             announce(message = msg, shortMessage = msg)
+        }
+    }
+
+    fun refinePhotoWithCorrection(userCorrection: String) {
+        val uri = lastPhotoUri ?: return
+        val cleaned = userCorrection.trim()
+        if (cleaned.isBlank()) return
+        viewModelScope.launch {
+            _isAnalyzingPhoto.value = true
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val prev = _photoAnalysis.value
+            val prevDish = prev?.smartPlan?.title ?: prev?.structuredAiResult?.dishName ?: "Mahlzeit"
+            val prevItems = prev?.smartPlan?.recognizedItems
+                ?.joinToString(", ") { "${it.displayName} (${it.defaultGrams.toInt()} g)" }
+                .orEmpty()
+            val refined = photoAnalyzer.refinePhotoWithUserCorrection(
+                uri = uri,
+                localFilePath = lastPhotoPath,
+                previousDish = prevDish,
+                previousIngredientsSummary = prevItems,
+                userCorrection = cleaned,
+                apiKey = freshKey,
+                catalog = catalog.value
+            )
+            _isAnalyzingPhoto.value = false
+            if (refined != null) {
+                _photoAnalysis.value = refined
+                announce("KI hat deine Korrektur mit dem Foto abgeglichen und alle Zutaten aktualisiert.")
+            } else {
+                announce("KI-Abgleich nicht möglich (prüfe Internetverbindung oder KI-API-Key im Profil).")
+            }
         }
     }
 
@@ -768,7 +815,8 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                 targets = targets,
                 report = summary.report,
                 simpleLanguage = freshProfile.simpleLanguage,
-                apiKey = freshProfile.geminiApiKey
+                apiKey = freshProfile.geminiApiKey,
+                dietaryPreferences = _dietaryPreferences.value
             )
             onResult(tip, model)
         }

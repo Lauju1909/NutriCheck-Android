@@ -1,7 +1,10 @@
 package com.nutricheck.app.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -303,6 +307,7 @@ fun DishWizardScreen(
     catalog: List<FoodCatalogEntity>,
     mealType: MealType,
     onBack: () -> Unit,
+    onRefinePhotoWithCorrection: (String) -> Unit,
     onSaveDirectly: (String, MealSource, String?, List<DraftIngredient>) -> Unit,
     onContinueToEditor: (String, MealSource, String?, List<DraftIngredient>) -> Unit
 ) {
@@ -366,8 +371,7 @@ fun DishWizardScreen(
             emptyList()
         }
         val fromClarifications = clarificationAnswers.values.flatten().mapNotNull { opt ->
-            val name = opt.catalogName ?: return@mapNotNull null
-            val matched = catalogByName[name] ?: return@mapNotNull null
+            val matched = opt.directItem ?: opt.catalogName?.let { catalogByName[it] } ?: return@mapNotNull null
             DraftIngredient(
                 name = matched.name,
                 grams = (opt.grams * portionSize.multiplier).roundToInt().toDouble().coerceAtLeast(5.0),
@@ -682,7 +686,85 @@ fun DishWizardScreen(
                     }
                 }
 
-                // 4. Optionaler Fallback-Button, falls Erkennung daneben lag
+                // 4. Sofort per Sprache oder Text korrigieren -> KI gleicht nochmal mit dem Foto ab!
+                item {
+                    var correctionText by remember(photoAnalysis) { mutableStateOf("") }
+                    val speechLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) { result ->
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                                ?.firstOrNull()?.trim().orEmpty()
+                            if (spoken.isNotBlank()) {
+                                correctionText = spoken
+                                onRefinePhotoWithCorrection(spoken)
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.55f)
+                        ),
+                        border = cardBorder
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Passt etwas nicht? Per Sprache oder Text korrigieren",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                text = "Sag oder schreib z. B. „Das sind Vollkornnudeln und da ist noch Hähnchen drin“ – die KI gleicht es sofort nochmal mit dem Foto ab.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedTextField(
+                                value = correctionText,
+                                onValueChange = { correctionText = it },
+                                label = { Text("Korrektur für die KI") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Was soll die KI am Foto korrigieren?")
+                                        }
+                                        runCatching { speechLauncher.launch(intent) }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Per Sprache korrigieren")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (correctionText.isNotBlank()) {
+                                            onRefinePhotoWithCorrection(correctionText)
+                                        }
+                                    },
+                                    enabled = correctionText.isNotBlank(),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("KI nochmal mit Foto abgleichen")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. Optionaler Fallback-Button, falls Erkennung daneben lag
                 if (smartPlan.hasSpecificRecognition) {
                     item {
                         OutlinedButton(

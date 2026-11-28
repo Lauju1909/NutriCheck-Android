@@ -470,17 +470,64 @@ class PhotoFoodAnalyzer(private val context: Context) {
         null to (err ?: "KI war gerade nicht erreichbar.")
     }
 
+    suspend fun refinePhotoWithUserCorrection(
+        uri: Uri,
+        localFilePath: String?,
+        previousDish: String,
+        previousIngredientsSummary: String,
+        userCorrection: String,
+        apiKey: String,
+        catalog: List<FoodCatalogEntity> = FoodCatalogSeed.items
+    ): PhotoAnalysisResult? = withContext(Dispatchers.IO) {
+        val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) return@withContext null
+        val prompt = GeminiPhotoParser.buildRefinementPrompt(previousDish, previousIngredientsSummary, userCorrection)
+        val (modelUsed, rawGemini, _) = runGeminiWithImage(uri, localFilePath, trimmedKey, prompt)
+        if (rawGemini != null) {
+            val structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+            if (structuredResult != null) {
+                val aiTpl = DishQuestionTemplates.findById(structuredResult.templateId)
+                val orderedTemplates = if (aiTpl != null) {
+                    listOf(aiTpl) + DishQuestionTemplates.allTemplates.filterNot { it.id == aiTpl.id }
+                } else {
+                    DishQuestionTemplates.allTemplates
+                }
+                val smartPlan = SmartPhotoClarifier.buildPlan(
+                    rawLabels = emptyList(),
+                    germanLabels = listOf(structuredResult.dishName),
+                    structuredAiResult = structuredResult,
+                    catalog = effectiveCatalog
+                )
+                return@withContext PhotoAnalysisResult(
+                    detectedLabels = emptyList(),
+                    germanLabels = listOf(structuredResult.dishName),
+                    suggestedTemplates = orderedTemplates,
+                    suggestedCatalogItems = structuredResult.recognizedIngredients.mapNotNull { it.matchedCatalogItem },
+                    aiHint = structuredResult.confidenceNote,
+                    structuredAiResult = structuredResult,
+                    smartPlan = smartPlan,
+                    usedModel = modelUsed
+                )
+            }
+        }
+        null
+    }
+
     suspend fun generateDailyCoachTip(
         totals: NutrientProfile,
         waterMl: Int,
         targets: DailyTargets,
         report: OptimalReport,
         simpleLanguage: Boolean,
-        apiKey: String
+        apiKey: String,
+        dietaryPreferences: String = ""
     ): Pair<String, String?> = withContext(Dispatchers.IO) {
         val trimmed = apiKey.trim()
         if (trimmed.isNotBlank()) {
-            val prompt = GeminiExtrasParser.buildCoachPrompt(totals, waterMl, targets, report, simpleLanguage)
+            val prompt = GeminiExtrasParser.buildCoachPrompt(
+                totals, waterMl, targets, report, simpleLanguage, dietaryPreferences
+            )
             val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false)
             if (!text.isNullOrBlank()) {
                 return@withContext text.replace("**", "").trim() to model

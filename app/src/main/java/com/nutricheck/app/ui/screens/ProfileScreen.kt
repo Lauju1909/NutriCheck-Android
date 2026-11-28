@@ -59,6 +59,8 @@ import kotlin.math.roundToInt
 fun ProfileScreen(
     profile: UserProfileEntity,
     targets: DailyTargets,
+    dietaryPreferences: String,
+    onSaveDietaryPreferences: (String) -> Unit,
     onSaveProfile: (UserProfileEntity) -> Unit,
     onTestGeminiKey: (String, (String) -> Unit) -> Unit,
     onExportBackup: ((String) -> Unit) -> Unit,
@@ -230,6 +232,79 @@ fun ProfileScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = if (testMsg.startsWith("✓")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                         )
+                    }
+                }
+            }
+        }
+
+        // Allergien & Vorlieben (für KI-Coach & Essens-Vorschläge)
+        item {
+            val presetOptions = listOf(
+                "Vegetarisch", "Vegan", "Laktosefrei", "Glutenfrei",
+                "Keine Nüsse", "Kein Schweinefleisch", "Kein Fisch"
+            )
+            var selectedTags by remember(dietaryPreferences) {
+                val parts = dietaryPreferences.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                mutableStateOf(parts.filter { it in presetOptions }.toSet())
+            }
+            var customAllergyText by remember(dietaryPreferences) {
+                val parts = dietaryPreferences.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                mutableStateOf(parts.filter { it !in presetOptions }.joinToString(", "))
+            }
+
+            Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Allergien & Ernährungs-Vorlieben",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "Der KI-Coach berücksichtigt deine Auswahl strikt bei allen Essens-Vorschlägen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presetOptions.forEach { tag ->
+                            val isSelected = tag in selectedTags
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                                },
+                                label = { Text(tag) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                    }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customAllergyText,
+                        onValueChange = { customAllergyText = it },
+                        label = { Text("Weitere Allergien / Abneigungen (z. B. Keine Äpfel)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            val combined = (selectedTags.toList() + customAllergyText.split(",").map { it.trim() })
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .joinToString(", ")
+                            onSaveDietaryPreferences(combined)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Allergien & Vorlieben speichern")
                     }
                 }
             }
