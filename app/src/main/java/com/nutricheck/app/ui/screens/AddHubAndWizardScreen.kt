@@ -478,52 +478,127 @@ fun DishWizardScreen(
                     }
                 }
 
-                // 2. Sicher erkannte Zutaten (direkt vorausgewählt, bei Bedarf per Tipp abwählbar)
+                // 2. ALLE sicher erkannten Zutaten einzeln gelistet – ohne Frage, nur mit "Passt nicht / Bearbeiten"
                 val certainItems = smartPlan.recognizedItems.filter { it.isCertain && it.catalogItem != null }
                 if (certainItems.isNotEmpty()) {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Sicher erkannte Zutaten (eindeutig – keine Rückfrage nötig)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.semantics { heading() }
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = "Erkannt (keine Rückfrage nötig)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                    }
+                    certainItems.forEach { rec ->
+                        item(key = "certain_${rec.catalogItem!!.name}") {
+                            val item = rec.catalogItem!!
+                            val currentPair = selectedRecognizedItems.firstOrNull { it.first.name == item.name }
+                            val isActive = currentPair != null
+                            val activeGrams = ((currentPair?.second ?: rec.defaultGrams) * portionSize.multiplier).roundToInt()
+                            val nutrients = item.per100gProfile().scaleByGrams(activeGrams.toDouble())
+                            var showEditControls by remember(item.name) { mutableStateOf(false) }
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isActive) MaterialTheme.colorScheme.surface
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                ),
+                                border = cardBorder
                             ) {
-                                certainItems.forEach { rec ->
-                                    val item = rec.catalogItem!!
-                                    val isChosen = selectedRecognizedItems.any { it.first.name == item.name }
-                                    FilterChip(
-                                        selected = isChosen,
-                                        onClick = {
-                                            if (isChosen) {
-                                                selectedRecognizedItems.removeAll { it.first.name == item.name }
-                                            } else {
-                                                selectedRecognizedItems.add(item to rec.defaultGrams)
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .semantics(mergeDescendants = true) {
+                                                    contentDescription = if (isActive) {
+                                                        "Erkannt: ${rec.displayName}, $activeGrams Gramm, ${nutrients.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(nutrients.fiber)} Gramm Ballaststoffe."
+                                                    } else {
+                                                        "${rec.displayName} entfernt, als passt nicht markiert."
+                                                    }
+                                                }
+                                        ) {
+                                            Text(
+                                                text = if (isActive) "✓ ${rec.displayName} ($activeGrams g)" else "✕ ${rec.displayName} (entfernt)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (isActive) {
+                                                Text(
+                                                    text = "${nutrients.calories.roundToInt()} kcal · ${OptimalCheckEngine.formatVal(nutrients.fiber)} g Ballaststoffe",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                        },
-                                        label = { Text("${rec.displayName} (${rec.defaultGrams.roundToInt()} g)") },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .semantics {
-                                                stateDescription = if (isChosen) "Ausgewählt" else "Abgewählt"
-                                            }
-                                    )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (!isActive) {
+                                                    selectedRecognizedItems.add(item to rec.defaultGrams)
+                                                    showEditControls = false
+                                                } else {
+                                                    showEditControls = !showEditControls
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(if (!isActive) "Wieder rein" else "Passt nicht / Bearbeiten")
+                                        }
+                                    }
+
+                                    if (isActive && showEditControls) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val idx = selectedRecognizedItems.indexOfFirst { it.first.name == item.name }
+                                                    if (idx >= 0) {
+                                                        val cur = selectedRecognizedItems[idx]
+                                                        selectedRecognizedItems[idx] = cur.first to (cur.second - 25.0).coerceAtLeast(10.0)
+                                                    }
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("-25 g") }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val idx = selectedRecognizedItems.indexOfFirst { it.first.name == item.name }
+                                                    if (idx >= 0) {
+                                                        val cur = selectedRecognizedItems[idx]
+                                                        selectedRecognizedItems[idx] = cur.first to (cur.second + 25.0)
+                                                    }
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("+25 g") }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    selectedRecognizedItems.removeAll { it.first.name == item.name }
+                                                    showEditControls = false
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("Entfernen (passt nicht)") }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. NUR Rückfragen stellen, wo es mehrere realistische Möglichkeiten gibt –
-                //    und NUR Antworten anbieten, die wirklich sein können!
+                // 3. Rückfragen (nur wo mehrere realistische Möglichkeiten passen) + danach "Passt nicht"
                 if (smartPlan.questions.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Kurze Rückfragen (nur wo mehrere Möglichkeiten passen)",
+                            text = "Kurze Rückfragen (wo mehrere Möglichkeiten passen)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.semantics { heading() }
@@ -532,41 +607,68 @@ fun DishWizardScreen(
                     smartPlan.questions.forEach { q ->
                         item(key = "smart_q_${q.id}") {
                             val chosenList = clarificationAnswers[q.id].orEmpty()
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = q.question,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.semantics { heading() }
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            var markedNotMatching by remember(q.id) { mutableStateOf(false) }
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                border = cardBorder
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    q.options.forEach { opt ->
-                                        val isSelected = chosenList.any { it.label == opt.label }
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = {
-                                                clarificationAnswers[q.id] = if (q.multiSelect) {
-                                                    if (opt.catalogName == null) {
-                                                        // "Ohne ..." hebt andere Auswahl in dieser Frage auf
-                                                        if (isSelected) emptyList() else listOf(opt)
+                                    Text(
+                                        text = q.question,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        q.options.forEach { opt ->
+                                            val isSelected = !markedNotMatching && chosenList.any { it.label == opt.label }
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    markedNotMatching = false
+                                                    clarificationAnswers[q.id] = if (q.multiSelect) {
+                                                        if (opt.catalogName == null) {
+                                                            if (isSelected) emptyList() else listOf(opt)
+                                                        } else {
+                                                            val withoutNone = chosenList.filter { it.catalogName != null }
+                                                            if (isSelected) withoutNone.filterNot { it.label == opt.label }
+                                                            else withoutNone + opt
+                                                        }
                                                     } else {
-                                                        val withoutNone = chosenList.filter { it.catalogName != null }
-                                                        if (isSelected) withoutNone.filterNot { it.label == opt.label }
-                                                        else withoutNone + opt
+                                                        if (isSelected) emptyList() else listOf(opt)
                                                     }
-                                                } else {
-                                                    if (isSelected) emptyList() else listOf(opt)
-                                                }
-                                            },
-                                            label = { Text(opt.label) },
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .semantics {
-                                                    stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
-                                                }
+                                                },
+                                                label = { Text(opt.label) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .semantics {
+                                                        stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                                    }
+                                            )
+                                        }
+                                    }
+                                    // Direkt nach den Antwort-Optionen: "Passt nicht"
+                                    OutlinedButton(
+                                        onClick = {
+                                            markedNotMatching = !markedNotMatching
+                                            if (markedNotMatching) {
+                                                clarificationAnswers.remove(q.id)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            if (markedNotMatching) "Als „Passt nicht“ markiert (später im Editor selbst wählen)"
+                                            else "Passt nicht (später selbst bearbeiten)"
                                         )
                                     }
                                 }
