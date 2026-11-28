@@ -378,6 +378,19 @@ fun NutriCheckApp(
                         catalog = catalog,
                         mealType = pendingMealType,
                         onBack = { navController.popBackStack() },
+                        onSaveDirectly = { title, source, photo, ingredients ->
+                            vm.saveMealDirectly(
+                                title = title,
+                                mealType = pendingMealType,
+                                source = source,
+                                photoPath = photo,
+                                ingredients = ingredients
+                            ) {
+                                navController.navigate(Routes.TODAY) {
+                                    popUpTo(Routes.TODAY) { inclusive = true }
+                                }
+                            }
+                        },
                         onContinueToEditor = { title, source, photo, ingredients ->
                             vm.startNewDraft(
                                 mealType = pendingMealType,

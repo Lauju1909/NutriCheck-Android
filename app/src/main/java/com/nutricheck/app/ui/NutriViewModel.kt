@@ -645,6 +645,17 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         ingredients: List<DraftIngredient>,
         onSaved: () -> Unit
     ) {
+        saveMealDirectly(title, mealType, MealSource.MANUAL, null, ingredients, onSaved)
+    }
+
+    fun saveMealDirectly(
+        title: String,
+        mealType: MealType,
+        source: MealSource,
+        photoPath: String?,
+        ingredients: List<DraftIngredient>,
+        onSaved: () -> Unit
+    ) {
         if (ingredients.isEmpty()) {
             announce("Bitte mindestens eine Zutat auswählen.")
             return
@@ -657,14 +668,14 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
                 date = _selectedDate.value.toString(),
                 mealType = mealType,
                 title = finalTitle,
-                photoPath = null,
-                source = MealSource.MANUAL,
+                photoPath = photoPath,
+                source = source,
                 integrityNote = warnings.firstOrNull(),
                 ingredients = ingredients
             )
             announce(
-                message = "„$finalTitle“ mit ${ingredients.size} Zutaten gespeichert.",
-                shortMessage = "$finalTitle gespeichert."
+                message = "„$finalTitle“ mit ${ingredients.size} Zutaten in ${mealType.label} übernommen und gespeichert.",
+                shortMessage = "$finalTitle übernommen."
             )
             onSaved()
         }

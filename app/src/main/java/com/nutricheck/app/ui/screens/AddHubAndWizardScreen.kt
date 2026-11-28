@@ -303,6 +303,7 @@ fun DishWizardScreen(
     catalog: List<FoodCatalogEntity>,
     mealType: MealType,
     onBack: () -> Unit,
+    onSaveDirectly: (String, MealSource, String?, List<DraftIngredient>) -> Unit,
     onContinueToEditor: (String, MealSource, String?, List<DraftIngredient>) -> Unit
 ) {
     val highContrast = LocalHighContrast.current
@@ -338,6 +339,9 @@ fun DishWizardScreen(
     // Antworten auf die gezielten, realistischen Rückfragen zum Foto
     val clarificationAnswers = remember(smartPlan) {
         mutableStateMapOf<String, List<PhotoClarificationOption>>()
+    }
+    val dismissedQuestions = remember(smartPlan) {
+        mutableStateMapOf<String, Boolean>()
     }
 
     val catalogByName = remember(catalog) { catalog.associateBy { it.name } }
@@ -607,7 +611,7 @@ fun DishWizardScreen(
                     smartPlan.questions.forEach { q ->
                         item(key = "smart_q_${q.id}") {
                             val chosenList = clarificationAnswers[q.id].orEmpty()
-                            var markedNotMatching by remember(q.id) { mutableStateOf(false) }
+                            val markedNotMatching = dismissedQuestions[q.id] == true
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -632,7 +636,7 @@ fun DishWizardScreen(
                                             FilterChip(
                                                 selected = isSelected,
                                                 onClick = {
-                                                    markedNotMatching = false
+                                                    dismissedQuestions[q.id] = false
                                                     clarificationAnswers[q.id] = if (q.multiSelect) {
                                                         if (opt.catalogName == null) {
                                                             if (isSelected) emptyList() else listOf(opt)
@@ -657,8 +661,9 @@ fun DishWizardScreen(
                                     // Direkt nach den Antwort-Optionen: "Passt nicht"
                                     OutlinedButton(
                                         onClick = {
-                                            markedNotMatching = !markedNotMatching
-                                            if (markedNotMatching) {
+                                            val next = !markedNotMatching
+                                            dismissedQuestions[q.id] = next
+                                            if (next) {
                                                 clarificationAnswers.remove(q.id)
                                             }
                                         },
@@ -823,24 +828,55 @@ fun DishWizardScreen(
             }
 
             item {
-                Button(
-                    onClick = {
-                        val src = if (photoPath != null) MealSource.PHOTO else MealSource.MANUAL
-                        val chosenTitle = if (isPhotoMode && !showAllTemplatesManually && smartPlan != null) {
-                            smartPlan.title
-                        } else {
-                            photoAnalysis?.structuredAiResult?.dishName?.ifBlank { null } ?: selectedTemplate.title
-                        }
-                        onContinueToEditor(chosenTitle, src, photoPath, previewIngredients)
-                    },
-                    enabled = previewIngredients.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Weiter zu Mengen & Speichern (${mealType.label})")
+                val openQuestions = if (isPhotoMode && !showAllTemplatesManually && smartPlan != null) {
+                    smartPlan.questions.count { q ->
+                        clarificationAnswers[q.id].isNullOrEmpty() && dismissedQuestions[q.id] != true
+                    }
+                } else {
+                    0
+                }
+                val src = if (photoPath != null) MealSource.PHOTO else MealSource.MANUAL
+                val chosenTitle = if (isPhotoMode && !showAllTemplatesManually && smartPlan != null) {
+                    smartPlan.title
+                } else {
+                    photoAnalysis?.structuredAiResult?.dishName?.ifBlank { null } ?: selectedTemplate.title
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (openQuestions > 0) {
+                        Text(
+                            text = "Noch $openQuestions kurze Frage(n) offen – bitte oben kurz antippen oder auf „Passt nicht“ drücken.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onSaveDirectly(chosenTitle, src, photoPath, previewIngredients)
+                        },
+                        enabled = previewIngredients.isNotEmpty() && openQuestions == 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Alles direkt übernehmen & speichern (${mealType.label})")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onContinueToEditor(chosenTitle, src, photoPath, previewIngredients)
+                        },
+                        enabled = previewIngredients.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                    ) {
+                        Text("Vorher noch Mengen / Zutaten bearbeiten")
+                    }
                 }
             }
         }

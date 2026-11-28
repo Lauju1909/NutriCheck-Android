@@ -109,14 +109,6 @@ object SmartPhotoClarifier {
     ): SmartPhotoPlan {
         // 1. Falls strukturierte Gemini-Antwort vorliegt: direkt nutzen (nur realistische Fragen)
         if (structuredAiResult != null) {
-            val recItems = structuredAiResult.recognizedIngredients.map { rec ->
-                RecognizedPhotoItem(
-                    displayName = rec.matchedCatalogItem?.name ?: rec.name,
-                    catalogItem = rec.matchedCatalogItem,
-                    defaultGrams = rec.grams,
-                    isCertain = !rec.uncertain && rec.matchedCatalogItem != null
-                )
-            }
             val aiQuestions = structuredAiResult.followUpQuestions
                 .filter { it.options.size >= 2 }
                 .map { q ->
@@ -134,6 +126,19 @@ object SmartPhotoClarifier {
                         }
                     )
                 }
+            val optionCatalogNames = aiQuestions.flatMap { it.options }.mapNotNull { it.catalogName?.lowercase() }.toSet()
+            val recItems = structuredAiResult.recognizedIngredients.map { rec ->
+                val matchedName = rec.matchedCatalogItem?.name
+                val coveredByQuestion = matchedName != null && matchedName.lowercase() in optionCatalogNames
+                RecognizedPhotoItem(
+                    displayName = matchedName ?: rec.name,
+                    catalogItem = rec.matchedCatalogItem,
+                    defaultGrams = rec.grams,
+                    // Alles, was in der Datenbank gefunden wurde und nicht über eine Rückfrage geklärt wird,
+                    // direkt mit aufnehmen, damit beim Übernehmen nichts verloren geht!
+                    isCertain = rec.matchedCatalogItem != null && !coveredByQuestion
+                )
+            }
             return SmartPhotoPlan(
                 title = structuredAiResult.dishName,
                 recognizedItems = recItems,
