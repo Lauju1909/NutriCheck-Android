@@ -434,8 +434,10 @@ fun DishWizardScreen(
                             }
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val engineBadge = photoAnalysis?.usedModel?.let { "KI-Analyse ($it)" }
+                                ?: "Offline-Erkennung (auf dem Gerät)"
                             Text(
-                                text = "Auf dem Foto erkannt",
+                                text = "Auf dem Foto erkannt · $engineBadge",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -443,6 +445,13 @@ fun DishWizardScreen(
                                 text = smartPlan.summaryNote,
                                 style = MaterialTheme.typography.bodyMedium
                             )
+                            photoAnalysis?.aiFallbackNote?.let { note ->
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                             if (smartPlan.recognizedItems.isNotEmpty()) {
                                 val labelsLine = smartPlan.recognizedItems.joinToString(" · ") { item ->
                                     if (item.isCertain) "✓ ${item.displayName}" else "? ${item.displayName}"

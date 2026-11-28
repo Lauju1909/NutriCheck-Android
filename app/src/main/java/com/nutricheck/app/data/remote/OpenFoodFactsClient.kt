@@ -1,8 +1,11 @@
 package com.nutricheck.app.data.remote
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
@@ -151,35 +154,55 @@ data class PhotoAnalysisResult(
     val suggestedCatalogItems: List<FoodCatalogEntity> = emptyList(),
     val aiHint: String? = null,
     val structuredAiResult: StructuredGeminiPhotoResult? = null,
-    val smartPlan: SmartPhotoPlan? = null
+    val smartPlan: SmartPhotoPlan? = null,
+    val usedModel: String? = null,
+    val aiFallbackNote: String? = null
+)
+
+data class GeminiEndpoint(
+    val modelName: String,
+    val url: String
 )
 
 object GeminiEndpointResolver {
-    fun resolveEndpoints(apiKey: String): List<String> {
+    val preferredModels: List<String> = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash"
+    )
+
+    fun resolveEndpoints(apiKey: String): List<GeminiEndpoint> {
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return emptyList()
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
         return if (trimmed.startsWith("AQ.")) {
-            models.map { m ->
-                "https://aiplatform.googleapis.com/v1/publishers/google/models/$m:generateContent"
+            preferredModels.map { m ->
+                GeminiEndpoint(
+                    modelName = m,
+                    url = "https://aiplatform.googleapis.com/v1/publishers/google/models/$m:generateContent"
+                )
             }
         } else {
-            models.map { m ->
-                "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent"
+            preferredModels.map { m ->
+                GeminiEndpoint(
+                    modelName = m,
+                    url = "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent"
+                )
             }
         }
     }
 }
 
 /**
- * 100 % kostenlose On-Device Foto-Analyse mit Google ML Kit (offline) + Deutsch-Mapping
- * + optionaler kostenloser Gemini-Modus (unterstützt AIza... & AQ. Vertex AI Express Keys).
+ * Foto-Analyse:
+ * - Wenn ein API-Key hinterlegt ist, laufen Bilderkennung UND gezielte Rückfragen direkt über
+ *   das beste Gemini-Modell mit hohem Free-Limit (gemini-2.5-flash -> gemini-2.5-flash-lite -> gemini-2.0-flash).
+ * - Ohne Key oder ohne Internet springt automatisch die 100 % kostenlose Offline-Erkennung (ML Kit) ein.
  */
 class PhotoFoodAnalyzer(private val context: Context) {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     suspend fun analyzePhoto(
@@ -187,41 +210,71 @@ class PhotoFoodAnalyzer(private val context: Context) {
         optionalGeminiKey: String,
         catalog: List<FoodCatalogEntity> = FoodCatalogSeed.items
     ): PhotoAnalysisResult {
-        val rawLabels = runOnDeviceLabeling(uri)
         val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
-        val mapped = FoodLabelMapper.mapLabels(rawLabels, effectiveCatalog)
+        val trimmedKey = optionalGeminiKey.trim()
 
-        var aiHint: String? = null
-        var structuredResult: StructuredGeminiPhotoResult? = null
-        var finalTemplates = mapped.suggestedTemplates
-
-        if (optionalGeminiKey.isNotBlank()) {
-            val rawGemini = runOptionalGeminiFreeStructured(uri, optionalGeminiKey)
+        // 1. KI-Priorität: Wenn ein Key hinterlegt ist, zuerst direkt über Gemini erkennen & nachfragen!
+        if (trimmedKey.isNotBlank()) {
+            val (modelUsed, rawGemini, errorMsg) = runOptionalGeminiFreeStructured(uri, trimmedKey)
             if (rawGemini != null) {
-                structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
-                aiHint = structuredResult?.confidenceNote ?: rawGemini.take(280)
-                val aiTpl = DishQuestionTemplates.findById(structuredResult?.templateId)
-                if (aiTpl != null) {
-                    finalTemplates = (listOf(aiTpl) + finalTemplates.filterNot { it.id == aiTpl.id })
+                val structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+                if (structuredResult != null) {
+                    val aiTpl = DishQuestionTemplates.findById(structuredResult.templateId)
+                    val orderedTemplates = if (aiTpl != null) {
+                        listOf(aiTpl) + DishQuestionTemplates.allTemplates.filterNot { it.id == aiTpl.id }
+                    } else {
+                        DishQuestionTemplates.allTemplates
+                    }
+                    val smartPlan = SmartPhotoClarifier.buildPlan(
+                        rawLabels = emptyList(),
+                        germanLabels = listOf(structuredResult.dishName),
+                        structuredAiResult = structuredResult,
+                        catalog = effectiveCatalog
+                    )
+                    return PhotoAnalysisResult(
+                        detectedLabels = emptyList(),
+                        germanLabels = listOf(structuredResult.dishName),
+                        suggestedTemplates = orderedTemplates,
+                        suggestedCatalogItems = structuredResult.recognizedIngredients.mapNotNull { it.matchedCatalogItem },
+                        aiHint = structuredResult.confidenceNote,
+                        structuredAiResult = structuredResult,
+                        smartPlan = smartPlan,
+                        usedModel = modelUsed
+                    )
                 }
             }
+            // Fallback auf Offline-Erkennung mit klarem Hinweis, falls KI nicht erreichbar war
+            val rawLabels = runOnDeviceLabeling(uri)
+            val mapped = FoodLabelMapper.mapLabels(rawLabels, effectiveCatalog)
+            val smartPlan = SmartPhotoClarifier.buildPlan(rawLabels, mapped.germanLabels, null, effectiveCatalog)
+            return PhotoAnalysisResult(
+                detectedLabels = rawLabels,
+                germanLabels = mapped.germanLabels,
+                suggestedTemplates = mapped.suggestedTemplates,
+                suggestedCatalogItems = mapped.suggestedCatalogItems,
+                smartPlan = smartPlan,
+                usedModel = null,
+                aiFallbackNote = errorMsg ?: "KI war gerade nicht erreichbar – Offline-Erkennung wurde verwendet."
+            )
         }
 
+        // 2. Ohne API-Key: 100 % kostenlose Offline-Erkennung auf dem Gerät
+        val rawLabels = runOnDeviceLabeling(uri)
+        val mapped = FoodLabelMapper.mapLabels(rawLabels, effectiveCatalog)
         val smartPlan = SmartPhotoClarifier.buildPlan(
             rawLabels = rawLabels,
             germanLabels = mapped.germanLabels,
-            structuredAiResult = structuredResult,
+            structuredAiResult = null,
             catalog = effectiveCatalog
         )
 
         return PhotoAnalysisResult(
             detectedLabels = rawLabels,
             germanLabels = mapped.germanLabels,
-            suggestedTemplates = finalTemplates,
+            suggestedTemplates = mapped.suggestedTemplates,
             suggestedCatalogItems = mapped.suggestedCatalogItems,
-            aiHint = aiHint,
-            structuredAiResult = structuredResult,
-            smartPlan = smartPlan
+            smartPlan = smartPlan,
+            usedModel = null
         )
     }
 
@@ -243,14 +296,44 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }
     }
 
-    private suspend fun runOptionalGeminiFreeStructured(uri: Uri, apiKey: String): String? = withContext(Dispatchers.IO) {
-        val trimmedKey = apiKey.trim()
-        val endpoints = GeminiEndpointResolver.resolveEndpoints(trimmedKey)
-        if (endpoints.isEmpty()) return@withContext null
+    private fun loadCompressedJpegBytes(uri: Uri, maxDim: Int = 1024): ByteArray? = runCatching {
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching rawBytes
 
-        val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull() ?: return@withContext null
+        var sample = 1
+        while ((boundsOpts.outWidth / sample) > maxDim * 2 || (boundsOpts.outHeight / sample) > maxDim * 2) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return@runCatching rawBytes
+        val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
+            val ratio = maxDim.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+            val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+            val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bmp, w, h, true).also {
+                if (it !== bmp) bmp.recycle()
+            }
+        } else {
+            bmp
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        scaled.recycle()
+        out.toByteArray()
+    }.getOrNull()
+
+    private suspend fun runOptionalGeminiFreeStructured(
+        uri: Uri,
+        apiKey: String
+    ): Triple<String?, String?, String?> = withContext(Dispatchers.IO) {
+        val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
+        if (endpoints.isEmpty()) return@withContext Triple(null, null, null)
+
+        val bytes = loadCompressedJpegBytes(uri) ?: return@withContext Triple(
+            null, null, "Foto konnte nicht gelesen werden – Offline-Erkennung genutzt."
+        )
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
         val bodyJson = JSONObject().apply {
@@ -272,27 +355,39 @@ class PhotoFoodAnalyzer(private val context: Context) {
         }
         val payload = bodyJson.toString()
 
-        for (endpoint in endpoints) {
-            val result = runCatching {
+        var lastError: String? = null
+        for (ep in endpoints) {
+            try {
                 val req = Request.Builder()
-                    .url(endpoint)
-                    .header("x-goog-api-key", trimmedKey)
+                    .url(ep.url)
+                    .header("x-goog-api-key", apiKey)
                     .post(payload.toRequestBody("application/json".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val json = JSONObject(resp.body?.string() ?: return@use null)
-                    json.optJSONArray("candidates")
+                    if (!resp.isSuccessful) {
+                        lastError = when (resp.code) {
+                            401, 403 -> "API-Key ungültig oder ohne Berechtigung (HTTP ${resp.code}) – Offline-Erkennung genutzt."
+                            429 -> "KI-Tageslimit vorübergehend erreicht (HTTP 429) – Offline-Erkennung genutzt."
+                            else -> "KI-Antwort fehlgeschlagen (HTTP ${resp.code}) – Offline-Erkennung genutzt."
+                        }
+                        return@use
+                    }
+                    val json = JSONObject(resp.body?.string() ?: return@use)
+                    val text = json.optJSONArray("candidates")
                         ?.optJSONObject(0)
                         ?.optJSONObject("content")
                         ?.optJSONArray("parts")
                         ?.optJSONObject(0)
                         ?.optString("text")
                         ?.trim()
+                    if (!text.isNullOrBlank()) {
+                        return@withContext Triple(ep.modelName, text, null)
+                    }
                 }
-            }.getOrNull()
-            if (!result.isNullOrBlank()) return@withContext result
+            } catch (_: Exception) {
+                lastError = "Keine Internetverbindung zur KI – Offline-Erkennung genutzt."
+            }
         }
-        null
+        Triple(null, null, lastError)
     }
 }
