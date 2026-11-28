@@ -82,6 +82,7 @@ import com.nutricheck.app.domain.IngredientOption
 import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.domain.PhotoClarificationOption
 import com.nutricheck.app.domain.PortionSize
+import com.nutricheck.app.domain.PreparationOrigin
 import com.nutricheck.app.domain.SaltSeasoningOption
 import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.model.DraftIngredient
@@ -327,6 +328,7 @@ fun DishWizardScreen(
     val templates = photoAnalysis?.suggestedTemplates ?: DishQuestionTemplates.allTemplates
     var selectedTemplate by remember(templates) { mutableStateOf<DishTemplate>(templates.first()) }
     var portionSize by remember { mutableStateOf(PortionSize.MEDIUM) }
+    var preparationOrigin by remember(photoAnalysis) { mutableStateOf(PreparationOrigin.HOMEMADE) }
     var cookingFat by remember(photoAnalysis) { mutableStateOf(CookingFatOption.NONE) }
     var saltSeasoning by remember(photoAnalysis) { mutableStateOf(SaltSeasoningOption.NONE) }
     val selections = remember(selectedTemplate.id) { mutableStateMapOf<String, List<IngredientOption>>() }
@@ -365,6 +367,7 @@ fun DishWizardScreen(
     val previewIngredients = remember(
         selectedOptions,
         portionSize,
+        preparationOrigin,
         cookingFat,
         saltSeasoning,
         catalog,
@@ -394,12 +397,18 @@ fun DishWizardScreen(
                 fromDatabase = true
             )
         }
+        val baseItems = fromRecognized + fromClarifications + fromTemplate
+        val originExtras = CookingAccuracyHelper.toOriginIngredients(
+            origin = preparationOrigin,
+            hasMainIngredients = baseItems.isNotEmpty(),
+            portionMultiplier = portionSize.multiplier
+        )
         val extras = listOfNotNull(
             CookingAccuracyHelper.toFatIngredient(cookingFat),
             CookingAccuracyHelper.toSaltIngredient(saltSeasoning)
-        )
+        ) + originExtras
         val combined = linkedMapOf<String, DraftIngredient>()
-        (fromRecognized + fromClarifications + fromTemplate + extras).forEach { ing ->
+        (baseItems + extras).forEach { ing ->
             combined[ing.name.lowercase()] = ing
         }
         combined.values.toList()
@@ -673,7 +682,22 @@ fun DishWizardScreen(
                                             )
                                         }
                                     }
-                                    // Direkt nach den Antwort-Optionen: "Passt nicht"
+                                    // Direkt ohne Nachschauen beantwortbar: "Weiß nicht (Normal annehmen)" + "Passt nicht"
+                                    if (q.options.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                dismissedQuestions[q.id] = false
+                                                val fallbackOpt = q.options.firstOrNull { it.catalogName != null || it.directItem != null }
+                                                    ?: q.options.first()
+                                                clarificationAnswers[q.id] = listOf(fallbackOpt)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Weiß nicht (Normal annehmen)")
+                                        }
+                                    }
                                     OutlinedButton(
                                         onClick = {
                                             val next = !markedNotMatching
@@ -864,7 +888,7 @@ fun DishWizardScreen(
                 }
             }
 
-            // Verstecktes Bratfett & Salz (für wirklich exakte Kalorien, Fett & Salz!)
+            // Zubereitung (Selber gemacht vs. Gekauft/Restaurant) + Bratfett & Salz – alles ohne Nachschauen!
             item {
                 Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
                     Column(
@@ -872,11 +896,32 @@ fun DishWizardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Bratfett & Salz (für exakte Kalorien, Fett & Salz)",
+                            text = "Zubereitung, Bratfett & Salz (ohne Nachschauen)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.semantics { heading() }
                         )
+                        Text(
+                            text = "War das selber gemacht oder gekauft? ${preparationOrigin.shortHint}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PreparationOrigin.entries.forEach { origin ->
+                                val isSelected = preparationOrigin == origin
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { preparationOrigin = origin },
+                                    label = { Text(origin.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
+                                )
+                            }
+                        }
                         Text(
                             text = "Wurde mit Öl oder Butter gebraten?",
                             style = MaterialTheme.typography.bodySmall,

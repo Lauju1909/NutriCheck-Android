@@ -361,11 +361,11 @@ object SmartPhotoClarifier {
                 question = "Welches Milchprodukt ist es genau?",
                 multiSelect = false,
                 options = listOf(
-                    PhotoClarificationOption("Naturjoghurt (3,5 %)", "Naturjoghurt (3,5 %)", 150.0),
-                    PhotoClarificationOption("Naturjoghurt (1,5 %)", "Naturjoghurt (1,5 %)", 150.0),
+                    PhotoClarificationOption("Normaler Naturjoghurt", "Naturjoghurt (3,5 %)", 150.0),
+                    PhotoClarificationOption("Fettarmer Naturjoghurt", "Naturjoghurt (1,5 %)", 150.0),
                     PhotoClarificationOption("Magerquark", "Magerquark", 150.0),
                     PhotoClarificationOption("Skyr (natur)", "Skyr (natur)", 150.0),
-                    PhotoClarificationOption("Sojajoghurt", "Sojajoghurt (ungesüßt, Calcium)", 150.0)
+                    PhotoClarificationOption("Pflanzenjoghurt (Soja)", "Sojajoghurt (ungesüßt, Calcium)", 150.0)
                 )
             )
         }
@@ -380,7 +380,7 @@ object SmartPhotoClarifier {
                     question = "Womit ist das Müsli / Porridge angerührt?",
                     multiSelect = false,
                     options = listOf(
-                        PhotoClarificationOption("Milch (1,5 %)", "Milch (1,5 %)", 150.0),
+                        PhotoClarificationOption("Normale Milch", "Milch (1,5 %)", 150.0),
                         PhotoClarificationOption("Haferdrink", "Haferdrink (ungesüßt, Calcium)", 150.0),
                         PhotoClarificationOption("Naturjoghurt", "Naturjoghurt (3,5 %)", 150.0),
                         PhotoClarificationOption("Magerquark", "Magerquark", 150.0),
@@ -452,7 +452,7 @@ object SmartPhotoClarifier {
                 question = "Welche Schokolade ist es?",
                 multiSelect = false,
                 options = listOf(
-                    PhotoClarificationOption("Zartbitterschokolade (70 %)", "Zartbitterschokolade (70 %)", 25.0),
+                    PhotoClarificationOption("Dunkle / Zartbitterschokolade", "Zartbitterschokolade (70 %)", 25.0),
                     PhotoClarificationOption("Vollmilchschokolade", "Vollmilchschokolade", 25.0)
                 )
             )
@@ -466,7 +466,7 @@ object SmartPhotoClarifier {
                 multiSelect = false,
                 options = listOf(
                     PhotoClarificationOption("Schwarz, ungesüßt", "Kaffee (schwarz, ungesüßt)", 200.0),
-                    PhotoClarificationOption("Cappuccino (Milch 1,5 %)", "Cappuccino (mit Milch 1,5 %)", 200.0),
+                    PhotoClarificationOption("Cappuccino / mit Milch", "Cappuccino (mit Milch 1,5 %)", 200.0),
                     PhotoClarificationOption("Mit Haferdrink", "Haferdrink (ungesüßt, Calcium)", 100.0)
                 )
             )

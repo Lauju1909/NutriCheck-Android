@@ -62,10 +62,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nutricheck.app.data.local.FoodCatalogEntity
+import com.nutricheck.app.domain.CookingAccuracyHelper
 import com.nutricheck.app.domain.NaturalLanguageMealParser
 import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.domain.ParsedMealInput
 import com.nutricheck.app.domain.PlausibilityChecker
+import com.nutricheck.app.domain.PreparationOrigin
 import com.nutricheck.app.domain.SmartFollowUpOption
 import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealType
@@ -100,6 +102,7 @@ fun VoiceMealInputScreen(
     var inputText by remember { mutableStateOf("") }
     var parsed by remember { mutableStateOf<ParsedMealInput?>(null) }
     var chosenMealType by remember { mutableStateOf(defaultMealType) }
+    var preparationOrigin by remember { mutableStateOf(PreparationOrigin.HOMEMADE) }
     var selectedIngredientNames by remember { mutableStateOf<Set<String>>(emptySet()) }
     val questionAnswers = remember { mutableStateMapOf<String, List<SmartFollowUpOption>>() }
     var voiceError by remember { mutableStateOf<String?>(null) }
@@ -111,6 +114,7 @@ fun VoiceMealInputScreen(
         if (cleaned.isBlank()) return
         voiceError = null
         isAnalyzingVoice = true
+        preparationOrigin = CookingAccuracyHelper.detectPreparationOrigin(cleaned)
         onParseSmart(cleaned) { result, usedModel ->
             isAnalyzingVoice = false
             parsed = result
@@ -137,14 +141,19 @@ fun VoiceMealInputScreen(
         }
     }
 
-    val combinedIngredients: List<DraftIngredient> = remember(parsed, selectedIngredientNames, questionAnswers.toMap(), catalog) {
+    val combinedIngredients: List<DraftIngredient> = remember(parsed, selectedIngredientNames, questionAnswers.toMap(), preparationOrigin, catalog) {
         val current = parsed ?: return@remember emptyList()
-        NaturalLanguageMealParser.combineWithAnswers(
+        val base = NaturalLanguageMealParser.combineWithAnswers(
             parsed = current,
             selectedIngredientNames = selectedIngredientNames,
             answers = questionAnswers.toMap(),
             catalog = catalog
         )
+        val originExtras = CookingAccuracyHelper.toOriginIngredients(
+            origin = preparationOrigin,
+            hasMainIngredients = base.isNotEmpty()
+        )
+        base + originExtras
     }
 
     val previewTotals = combinedIngredients.fold(NutrientProfile()) { acc, ing -> acc + ing.totalNutrients }
@@ -476,6 +485,56 @@ fun VoiceMealInputScreen(
                                             )
                                         }
                                     }
+                                    if (q.options.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val fallbackOpt = q.options.firstOrNull { it.catalogName != null } ?: q.options.first()
+                                                questionAnswers[q.id] = listOf(fallbackOpt)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Weiß nicht (Normal annehmen)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Selber gemacht vs. Gekauft / Restaurant (ohne Nachschauen per 1 Tipp)
+                item {
+                    Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "War das selber gemacht oder gekauft?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                text = preparationOrigin.shortHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PreparationOrigin.entries.forEach { origin ->
+                                    val isSelected = preparationOrigin == origin
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { preparationOrigin = origin },
+                                        label = { Text(origin.label) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics {
+                                                stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                                            }
+                                    )
                                 }
                             }
                         }

@@ -4,18 +4,33 @@ import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.NutrientProfile
 import kotlin.math.roundToInt
 
+enum class PreparationOrigin(val label: String, val shortHint: String) {
+    HOMEMADE(
+        "Selber gemacht",
+        "Du weißt selbst, was drin ist – kein versteckter Fertigprodukt-Zuschlag."
+    ),
+    STORE_BOUGHT(
+        "Gekauft / Fertigprodukt",
+        "Fertiggerichte & fertige Soßen enthalten oft extra Salz, Fett und etwas Zucker."
+    ),
+    RESTAURANT(
+        "Restaurant / Kantine",
+        "Auswärts wird meist mit mehr Bratfett und Salz gekocht."
+    )
+}
+
 enum class CookingFatOption(val label: String, val ingredientName: String?, val grams: Double) {
-    NONE("Kein Bratfett", null, 0.0),
-    ONE_TSP_OIL("1 TL Öl (+44 kcal)", "Olivenöl (Bratfett)", 5.0),
-    ONE_TBSP_OIL("1 EL Öl (+88 kcal)", "Olivenöl (Bratfett)", 10.0),
-    TWO_TBSP_OIL("2 EL Öl (+177 kcal)", "Olivenöl (Bratfett)", 20.0),
-    ONE_TBSP_BUTTER("1 EL Butter (+74 kcal)", "Butter (Bratfett)", 10.0)
+    NONE("Kein / kaum Bratfett", null, 0.0),
+    ONE_TSP_OIL("Wenig Öl (ca. 1 TL)", "Olivenöl (Bratfett)", 5.0),
+    ONE_TBSP_OIL("Normal Öl (ca. 1 EL)", "Olivenöl (Bratfett)", 10.0),
+    TWO_TBSP_OIL("Viel Öl (ca. 2 EL)", "Olivenöl (Bratfett)", 20.0),
+    ONE_TBSP_BUTTER("Mit Butter (ca. 1 EL)", "Butter (Bratfett)", 10.0)
 }
 
 enum class SaltSeasoningOption(val label: String, val saltGrams: Double) {
-    NONE("Wenig / keins", 0.0),
-    NORMAL("Normal (+0,5 g Salz)", 0.5),
-    STRONG("Kräftig (+1,2 g Salz)", 1.2)
+    NONE("Wenig / gar nicht", 0.0),
+    NORMAL("Normal gesalzen", 0.5),
+    STRONG("Kräftig gesalzen", 1.2)
 }
 
 data class HouseholdMeasure(val label: String, val grams: Double)
@@ -31,6 +46,73 @@ object CookingAccuracyHelper {
     private val oilPer100g = NutrientProfile(calories = 884.0, fat = 100.0, saturatedFat = 14.0)
     private val butterPer100g = NutrientProfile(calories = 741.0, protein = 0.7, carbs = 0.6, fat = 82.0, saturatedFat = 51.0, sugar = 0.6, salt = 0.03, vitaminD = 1.2, calcium = 15.0, potassium = 20.0)
     private val saltPer100g = NutrientProfile(salt = 100.0)
+    private val sugarPer100g = NutrientProfile(calories = 400.0, carbs = 100.0, sugar = 100.0)
+
+    /**
+     * Erkennt aus gesprochenem oder getipptem Text automatisch, ob etwas
+     * selber gemacht, gekauft/fertig oder auswärts (Restaurant/Kantine) war.
+     */
+    fun detectPreparationOrigin(text: String): PreparationOrigin {
+        val lower = text.lowercase()
+        return when {
+            listOf("restaurant", "kantine", "imbiss", "mensa", "bistro", "auswärts", "bestellt", "lieferdienst", "café", "cafe")
+                .any { lower.contains(it) } -> PreparationOrigin.RESTAURANT
+            listOf("fertig", "gekauft", "supermarkt", "tiefkühl", "tk ", "dose", "packung", "bäcker", "fertiggericht", "tütensuppe")
+                .any { lower.contains(it) } -> PreparationOrigin.STORE_BOUGHT
+            else -> PreparationOrigin.HOMEMADE
+        }
+    }
+
+    /**
+     * Ergänzt transparent und nachvollziehbar typische versteckte Anteile
+     * (Fett, Salz, Zucker), wenn etwas NICHT selber gemacht, sondern gekauft
+     * oder auswärts gegessen wurde. Bei "Selber gemacht" wird nichts künstlich aufgeschlagen.
+     */
+    fun toOriginIngredients(
+        origin: PreparationOrigin,
+        hasMainIngredients: Boolean,
+        portionMultiplier: Double = 1.0
+    ): List<DraftIngredient> {
+        if (!hasMainIngredients || origin == PreparationOrigin.HOMEMADE) return emptyList()
+        val mult = portionMultiplier.coerceIn(0.5, 2.0)
+        return when (origin) {
+            PreparationOrigin.HOMEMADE -> emptyList()
+            PreparationOrigin.STORE_BOUGHT -> listOf(
+                DraftIngredient(
+                    name = "Verstecktes Fett (Fertigprodukt)",
+                    grams = (5.0 * mult).roundToInt().toDouble().coerceAtLeast(3.0),
+                    per100g = oilPer100g,
+                    fromDatabase = true
+                ),
+                DraftIngredient(
+                    name = "Versteckter Zucker (Fertigprodukt)",
+                    grams = (4.0 * mult).roundToInt().toDouble().coerceAtLeast(2.0),
+                    per100g = sugarPer100g,
+                    fromDatabase = true
+                ),
+                DraftIngredient(
+                    name = "Verstecktes Salz (Fertigprodukt)",
+                    grams = ((0.9 * mult) * 10.0).roundToInt() / 10.0,
+                    per100g = saltPer100g,
+                    fromDatabase = true
+                )
+            )
+            PreparationOrigin.RESTAURANT -> listOf(
+                DraftIngredient(
+                    name = "Bratfett / Öl (Restaurant / Kantine)",
+                    grams = (10.0 * mult).roundToInt().toDouble().coerceAtLeast(5.0),
+                    per100g = oilPer100g,
+                    fromDatabase = true
+                ),
+                DraftIngredient(
+                    name = "Verstecktes Salz (Restaurant / Kantine)",
+                    grams = ((1.2 * mult) * 10.0).roundToInt() / 10.0,
+                    per100g = saltPer100g,
+                    fromDatabase = true
+                )
+            )
+        }
+    }
 
     fun toFatIngredient(option: CookingFatOption): DraftIngredient? {
         val name = option.ingredientName ?: return null

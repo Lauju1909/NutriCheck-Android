@@ -59,7 +59,9 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON (ohne Markdown):
 Regeln:
 - Nutze bei Markenprodukten oder unklaren Produkten zuerst die Websuche, um genau zu prüfen, welches Produkt und welche realistischen Varianten gemeint sind, BEVOR du Rückfragen stellst!
 - Zerlege zusammengesetzte Gerichte ehrlich in konkrete Einzelzutaten.
-- Stelle NUR dann eine Rückfrage (0 bis maximal 2), wenn etwas wirklich mehrdeutig ist (z. B. Brotsorte, Nudelsorte, Milch vs. Haferdrink, Soße). Wenn alles klar genannt wurde, gib "followUpQuestions": [] zurück.
+- Beachte, ob der Nutzer sagt, dass etwas selber gemacht, gekauft/fertig oder auswärts (Restaurant/Kantine) war, und passe Salz/Fett/Zucker entsprechend realistisch an.
+- Stelle NUR dann eine Rückfrage (0 bis maximal 2), wenn etwas wirklich mehrdeutig ist (z. B. selber gemacht vs. gekauft, Brotsorte, Nudelsorte, Milch vs. Haferdrink, Soße). Wenn alles klar genannt wurde, gib "followUpQuestions": [] zurück.
+- SEHR WICHTIG – OHNE NACHSCHAUEN BEANTWORTBAR: Alle Fragen und Antwort-Optionen müssen sofort aus dem Kopf ohne Nachschauen auf einer Verpackung beantwortbar sein (keine exakten Prozentzahlen wie „1,5 % / 3,5 %“, keine Grammzahlen, keine Markennamen – nur einfache Alltagswörter!).
 - Biete in "options" nur realistische Antworten an, die zum Gesagten passen.
 - ${if (simpleLanguage) "Formuliere sehr kurz und in einfacher Sprache." else "Formuliere klar und freundlich auf Deutsch."}
 """.trimIndent()

@@ -88,9 +88,11 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON in genau diesem Format (ohne Markdow
 Regeln:
 1. Nutze bei Markenprodukten, Fertiggerichten oder unklaren Nährwerten zuerst die Websuche, um echte Produkte, reale Varianten und genaue Nährwerte pro 100 g zu prüfen, BEVOR du Rückfragen stellst!
 2. JEDE einzelne Zutat oder Speise, die du in "confidenceNote" erwähnst oder auf dem Foto siehst, MUSS auch als eigener Eintrag in "ingredients" stehen – nichts weglassen!
-2. Gib für jede Zutat realistische Nährwerte pro 100 g an (besonders Ballaststoffe fiberPer100g).
-3. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt ODER wenn für genaue Kalorien, Fett, Eiweiß, Salz oder Ballaststoffe eine wichtige versteckte Info fehlt (z. B. Bratöl/Butter, Soße, Vollkorn vs. Weizen, Käsemenge, Salz). Wenn alles eindeutig ist, gib "followUpQuestions": [] zurück.
-4. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können.
+3. Gib für jede Zutat realistische Nährwerte pro 100 g an (besonders Ballaststoffe fiberPer100g).
+4. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt ODER wenn für genaue Kalorien, Fett, Eiweiß, Salz oder Ballaststoffe eine wichtige versteckte Info fehlt (z. B. selber gemacht vs. gekauft/Fertigprodukt, Bratöl/Butter, Soße, Vollkorn vs. hell, Käsemenge). Wenn alles eindeutig ist, gib "followUpQuestions": [] zurück.
+5. SEHR WICHTIG – OHNE NACHSCHAUEN BEANTWORTBAR: Jede Frage und jede Antwort-Option MUSS der Nutzer sofort aus dem Kopf beantworten können, OHNE auf eine Packung oder Nährwerttabelle schauen zu müssen! Frage NIEMALS nach exakten Prozentzahlen (z. B. kein „1,5 % oder 3,5 %?“), NIEMALS nach genauen Grammzahlen und NIEMALS nach Markennamen. Nutze einfache Alltagswörter wie „Mager / leicht“, „Normal“, „Cremig / reichhaltig“, „Selber gemacht“, „Gekauft / fertig“, „Vollkorn / dunkel“, „Hell / normal“.
+6. Beachte auch, ob etwas selber gemacht wirkt oder gekauft/Fertigprodukt/Restaurant ist, und berücksichtige das bei Salz, Fett und Zucker.
+7. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können.
 """
 
     fun buildRefinementPrompt(previousDish: String, previousIngredientsSummary: String, userCorrection: String): String = """
