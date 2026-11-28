@@ -74,12 +74,15 @@ import coil.compose.AsyncImage
 import com.nutricheck.app.data.local.FoodCatalogEntity
 import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.data.remote.PhotoAnalysisResult
+import com.nutricheck.app.domain.CookingAccuracyHelper
+import com.nutricheck.app.domain.CookingFatOption
 import com.nutricheck.app.domain.DishQuestionTemplates
 import com.nutricheck.app.domain.DishTemplate
 import com.nutricheck.app.domain.IngredientOption
 import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.domain.PhotoClarificationOption
 import com.nutricheck.app.domain.PortionSize
+import com.nutricheck.app.domain.SaltSeasoningOption
 import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealSource
@@ -324,6 +327,8 @@ fun DishWizardScreen(
     val templates = photoAnalysis?.suggestedTemplates ?: DishQuestionTemplates.allTemplates
     var selectedTemplate by remember(templates) { mutableStateOf<DishTemplate>(templates.first()) }
     var portionSize by remember { mutableStateOf(PortionSize.MEDIUM) }
+    var cookingFat by remember(photoAnalysis) { mutableStateOf(CookingFatOption.NONE) }
+    var saltSeasoning by remember(photoAnalysis) { mutableStateOf(SaltSeasoningOption.NONE) }
     val selections = remember(selectedTemplate.id) { mutableStateMapOf<String, List<IngredientOption>>() }
 
     // Wenn ein Foto etwas Konkretes erkannt hat, blenden wir die 14 allgemeinen Vorlagen aus
@@ -360,6 +365,8 @@ fun DishWizardScreen(
     val previewIngredients = remember(
         selectedOptions,
         portionSize,
+        cookingFat,
+        saltSeasoning,
         catalog,
         selectedRecognizedItems.toList(),
         clarificationAnswers.toMap(),
@@ -387,8 +394,12 @@ fun DishWizardScreen(
                 fromDatabase = true
             )
         }
+        val extras = listOfNotNull(
+            CookingAccuracyHelper.toFatIngredient(cookingFat),
+            CookingAccuracyHelper.toSaltIngredient(saltSeasoning)
+        )
         val combined = linkedMapOf<String, DraftIngredient>()
-        (fromRecognized + fromClarifications + fromTemplate).forEach { ing ->
+        (fromRecognized + fromClarifications + fromTemplate + extras).forEach { ing ->
             combined[ing.name.lowercase()] = ing
         }
         combined.values.toList()
@@ -847,6 +858,65 @@ fun DishWizardScreen(
                                             }
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Verstecktes Bratfett & Salz (für wirklich exakte Kalorien, Fett & Salz!)
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Bratfett & Salz (für exakte Kalorien, Fett & Salz)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = "Wurde mit Öl oder Butter gebraten?",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CookingFatOption.entries.forEach { fatOpt ->
+                                val isSelected = cookingFat == fatOpt
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { cookingFat = fatOpt },
+                                    label = { Text(fatOpt.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Wurde zusätzlich gesalzen?",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SaltSeasoningOption.entries.forEach { saltOpt ->
+                                val isSelected = saltSeasoning == saltOpt
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { saltSeasoning = saltOpt },
+                                    label = { Text(saltOpt.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics { stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt" }
+                                )
                             }
                         }
                     }

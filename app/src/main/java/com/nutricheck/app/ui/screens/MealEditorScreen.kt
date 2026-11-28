@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nutricheck.app.data.local.FoodCatalogEntity
+import com.nutricheck.app.domain.CookingAccuracyHelper
 import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.domain.PlausibilityChecker
 import com.nutricheck.app.model.DraftIngredient
@@ -448,8 +449,16 @@ private fun DraftIngredientCard(
     onRemove: () -> Unit
 ) {
     val t = ingredient.totalNutrients
+    val isRawConvertible = remember(ingredient.name) { CookingAccuracyHelper.isCookedDryStaple(ingredient.name) }
+    var isRawInputMode by remember(ingredient.localId) { mutableStateOf(false) }
+    var gramsText by remember(ingredient.grams, isRawInputMode) {
+        val displayVal = if (isRawInputMode) CookingAccuracyHelper.cookedToRawGrams(ingredient.grams) else ingredient.grams
+        mutableStateOf(displayVal.roundToInt().toString())
+    }
+    val measures = remember(ingredient.name) { CookingAccuracyHelper.householdMeasuresFor(ingredient.name) }
+
     Card(modifier = Modifier.fillMaxWidth(), border = cardBorder) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -459,12 +468,12 @@ private fun DraftIngredientCard(
                     modifier = Modifier
                         .weight(1f)
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "${ingredient.name}, ${ingredient.grams.roundToInt()} Gramm, ${t.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(t.fiber)} Gramm Ballaststoffe."
+                            contentDescription = "${ingredient.name}, ${ingredient.grams.roundToInt()} Gramm gekocht, ${t.calories.roundToInt()} Kilokalorien, ${OptimalCheckEngine.formatVal(t.fiber)} Gramm Ballaststoffe, ${OptimalCheckEngine.formatVal(t.protein)} Gramm Eiweiß, ${OptimalCheckEngine.formatVal(t.fat)} Gramm Fett, ${OptimalCheckEngine.formatVal(t.salt)} Gramm Salz."
                         }
                 ) {
                     Text(ingredient.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "${ingredient.grams.roundToInt()} g · ${t.calories.roundToInt()} kcal · ${OptimalCheckEngine.formatVal(t.fiber)} g Ballaststoffe",
+                        "${ingredient.grams.roundToInt()} g · ${t.calories.roundToInt()} kcal · ${OptimalCheckEngine.formatVal(t.fiber)} g Ballastst. · ${OptimalCheckEngine.formatVal(t.protein)} g Eiw. · ${OptimalCheckEngine.formatVal(t.fat)} g Fett · ${OptimalCheckEngine.formatVal(t.salt)} g Salz",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -473,7 +482,61 @@ private fun DraftIngredientCard(
                     Icon(Icons.Default.Delete, contentDescription = "${ingredient.name} entfernen")
                 }
             }
-            // FlowRow statt festem Row, damit auch bei 200 % Schriftgröße nichts abgeschnitten wird
+
+            // Direktes Gramm-Feld (Küchenwaage) + optional Roh/Trocken vs. Gekocht
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = gramsText,
+                    onValueChange = { raw ->
+                        val cleaned = raw.filter { it.isDigit() }
+                        gramsText = cleaned
+                        val parsed = cleaned.toDoubleOrNull()
+                        if (parsed != null && parsed >= 1.0) {
+                            val finalCooked = if (isRawInputMode) CookingAccuracyHelper.rawToCookedGrams(parsed) else parsed
+                            onUpdateGrams(finalCooked)
+                        }
+                    },
+                    label = {
+                        Text(if (isRawInputMode) "Roh/Trocken (g)" else "Exakte Menge (g)")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isRawConvertible) {
+                    FilterChip(
+                        selected = isRawInputMode,
+                        onClick = { isRawInputMode = !isRawInputMode },
+                        label = { Text(if (isRawInputMode) "Roh gewogen (×2,5)" else "Gekocht gewogen") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+
+            // Einfache Haushaltsmaße (1 TL, 1 EL, 1 Scheibe, 1 Handvoll, 1 Portion)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                measures.forEach { m ->
+                    OutlinedButton(
+                        onClick = {
+                            isRawInputMode = false
+                            onUpdateGrams(m.grams)
+                        },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    ) {
+                        Text(m.label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            // Feine +/- Anpassung
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

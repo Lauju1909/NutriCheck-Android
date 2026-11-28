@@ -89,7 +89,7 @@ Regeln:
 1. Nutze bei Markenprodukten, Fertiggerichten oder unklaren Nährwerten zuerst die Websuche, um echte Produkte, reale Varianten und genaue Nährwerte pro 100 g zu prüfen, BEVOR du Rückfragen stellst!
 2. JEDE einzelne Zutat oder Speise, die du in "confidenceNote" erwähnst oder auf dem Foto siehst, MUSS auch als eigener Eintrag in "ingredients" stehen – nichts weglassen!
 2. Gib für jede Zutat realistische Nährwerte pro 100 g an (besonders Ballaststoffe fiberPer100g).
-3. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt (z. B. Weizen- vs. Vollkornnudeln, Gemüse- vs. Hühnerbrühe, Joghurt vs. Quark). Wenn alles eindeutig ist, gib "followUpQuestions": [] zurück.
+3. Stelle unter "followUpQuestions" NUR dann Fragen (0 bis maximal 3), wenn es auf dem Foto wirklich mehrere realistische Möglichkeiten gibt ODER wenn für genaue Kalorien, Fett, Eiweiß, Salz oder Ballaststoffe eine wichtige versteckte Info fehlt (z. B. Bratöl/Butter, Soße, Vollkorn vs. Weizen, Käsemenge, Salz). Wenn alles eindeutig ist, gib "followUpQuestions": [] zurück.
 4. Gib in "options" AUSSCHLIESSLICH realistische Antworten an, die zu dem Foto auch wirklich sein können.
 """
 
