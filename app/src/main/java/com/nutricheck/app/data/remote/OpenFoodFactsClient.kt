@@ -449,7 +449,7 @@ class PhotoFoodAnalyzer(
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return@withContext null to null
         val prompt = GeminiExtrasParser.buildVoiceMealPrompt(userText, simpleLanguage)
-        val (model, text, err) = callGeminiText(prompt, trimmed, expectJson = true)
+        val (model, text, err) = callGeminiText(prompt, trimmed, expectJson = true, enableWebSearch = true)
         if (text != null) {
             val parsed = GeminiExtrasParser.parseVoiceMealResponse(text, userText, catalog, simpleLanguage)
             if (parsed != null) return@withContext parsed to model
@@ -644,16 +644,16 @@ class PhotoFoodAnalyzer(
                     put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 }
             ))
-            if (withSearch && !expectJson) {
+            if (withSearch) {
                 put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
             }
             put("generationConfig", JSONObject().apply {
-                if (expectJson) put("responseMimeType", "application/json")
+                if (expectJson && !withSearch) put("responseMimeType", "application/json")
                 put("temperature", if (expectJson) 0.2 else 0.5)
             })
         }.toString()
 
-        val searchModes = if (enableWebSearch && !expectJson) listOf(true, false) else listOf(false)
+        val searchModes = if (enableWebSearch) listOf(true, false) else listOf(false)
         var lastError: String? = null
         for (withSearch in searchModes) {
             val bodyJson = buildPayload(withSearch)
@@ -712,7 +712,7 @@ class PhotoFoodAnalyzer(
         )
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
-        val bodyJson = JSONObject().apply {
+        fun buildImagePayload(withSearch: Boolean): String = JSONObject().apply {
             put("contents", JSONArray().put(
                 JSONObject().apply {
                     put("role", "user")
@@ -724,48 +724,54 @@ class PhotoFoodAnalyzer(
                     )
                 }
             ))
+            if (withSearch) {
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
             put("generationConfig", JSONObject().apply {
-                put("responseMimeType", "application/json")
+                if (!withSearch) put("responseMimeType", "application/json")
                 put("temperature", 0.2)
             })
-        }
-        val payload = bodyJson.toString()
+        }.toString()
 
         var lastError: String? = null
         val allToTry = endpoints + discoverDynamicAiStudioEndpoints(apiKey).filter { dyn ->
             endpoints.none { it.url == dyn.url }
         }
-        for (ep in allToTry) {
-            try {
-                val req = Request.Builder()
-                    .url(ep.url)
-                    .header("x-goog-api-key", apiKey)
-                    .post(payload.toRequestBody("application/json".toMediaType()))
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        lastError = when (resp.code) {
-                            401, 403 -> "API-Key ungültig oder ohne Berechtigung (HTTP ${resp.code}) – Offline-Erkennung genutzt."
-                            429 -> "KI-Tageslimit vorübergehend erreicht (HTTP 429) – Offline-Erkennung genutzt."
-                            else -> "KI-Antwort fehlgeschlagen (HTTP ${resp.code}, ${ep.modelName}) – Offline-Erkennung genutzt."
+        for (withSearch in listOf(true, false)) {
+            val payload = buildImagePayload(withSearch)
+            for (ep in allToTry) {
+                try {
+                    val req = Request.Builder()
+                        .url(ep.url)
+                        .header("x-goog-api-key", apiKey)
+                        .post(payload.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            lastError = when (resp.code) {
+                                401, 403 -> "API-Key ungültig oder ohne Berechtigung (HTTP ${resp.code}) – Offline-Erkennung genutzt."
+                                429 -> "KI-Tageslimit vorübergehend erreicht (HTTP 429) – Offline-Erkennung genutzt."
+                                else -> "KI-Antwort fehlgeschlagen (HTTP ${resp.code}, ${ep.modelName}) – Offline-Erkennung genutzt."
+                            }
+                            return@use
                         }
-                        return@use
+                        val json = JSONObject(resp.body?.string() ?: return@use)
+                        val text = json.optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optString("text")
+                            ?.trim()
+                        if (!text.isNullOrBlank()) {
+                            GeminiEndpointResolver.rememberWorking(apiKey, ep)
+                            val label = if (withSearch) "${ep.modelName} + Websuche" else ep.modelName
+                            return@withContext Triple(label, text, null)
+                        }
                     }
-                    val json = JSONObject(resp.body?.string() ?: return@use)
-                    val text = json.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text")
-                        ?.trim()
-                    if (!text.isNullOrBlank()) {
-                        GeminiEndpointResolver.rememberWorking(apiKey, ep)
-                        return@withContext Triple(ep.modelName, text, null)
-                    }
+                } catch (_: Exception) {
+                    lastError = "Keine Internetverbindung zur KI – Offline-Erkennung genutzt."
                 }
-            } catch (_: Exception) {
-                lastError = "Keine Internetverbindung zur KI – Offline-Erkennung genutzt."
             }
         }
         Triple(null, null, lastError)

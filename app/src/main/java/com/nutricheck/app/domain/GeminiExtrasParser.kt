@@ -57,6 +57,7 @@ Antworte AUSSCHLIESSLICH mit gültigem JSON (ohne Markdown):
   ]
 }
 Regeln:
+- Nutze bei Markenprodukten oder unklaren Produkten zuerst die Websuche, um genau zu prüfen, welches Produkt und welche realistischen Varianten gemeint sind, BEVOR du Rückfragen stellst!
 - Zerlege zusammengesetzte Gerichte ehrlich in konkrete Einzelzutaten.
 - Stelle NUR dann eine Rückfrage (0 bis maximal 2), wenn etwas wirklich mehrdeutig ist (z. B. Brotsorte, Nudelsorte, Milch vs. Haferdrink, Soße). Wenn alles klar genannt wurde, gib "followUpQuestions": [] zurück.
 - Biete in "options" nur realistische Antworten an, die zum Gesagten passen.
