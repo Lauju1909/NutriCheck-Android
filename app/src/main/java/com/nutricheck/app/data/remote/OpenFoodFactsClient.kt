@@ -227,7 +227,10 @@ object GeminiEndpointResolver {
  *   das beste Gemini-Modell mit hohem Free-Limit (gemini-2.5-flash -> gemini-2.5-flash-lite -> gemini-2.0-flash).
  * - Ohne Key oder ohne Internet springt automatisch die 100 % kostenlose Offline-Erkennung (ML Kit) ein.
  */
-class PhotoFoodAnalyzer(private val context: Context) {
+class PhotoFoodAnalyzer(
+    private val context: Context,
+    private val offClient: OpenFoodFactsClient = OpenFoodFactsClient()
+) {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -247,7 +250,8 @@ class PhotoFoodAnalyzer(private val context: Context) {
         if (trimmedKey.isNotBlank()) {
             val (modelUsed, rawGemini, errorMsg) = runOptionalGeminiFreeStructured(uri, localFilePath, trimmedKey)
             if (rawGemini != null) {
-                val structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+                val parsedRaw = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+                val structuredResult = parsedRaw?.let { enrichUnknownIngredientsFromInternet(it, effectiveCatalog) }
                 if (structuredResult != null) {
                     val aiTpl = DishQuestionTemplates.findById(structuredResult.templateId)
                     val orderedTemplates = if (aiTpl != null) {
@@ -486,7 +490,8 @@ class PhotoFoodAnalyzer(private val context: Context) {
         val prompt = GeminiPhotoParser.buildRefinementPrompt(previousDish, previousIngredientsSummary, userCorrection)
         val (modelUsed, rawGemini, _) = runGeminiWithImage(uri, localFilePath, trimmedKey, prompt)
         if (rawGemini != null) {
-            val structuredResult = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+            val parsedRaw = GeminiPhotoParser.parseStructuredResponse(rawGemini, effectiveCatalog)
+            val structuredResult = parsedRaw?.let { enrichUnknownIngredientsFromInternet(it, effectiveCatalog) }
             if (structuredResult != null) {
                 val aiTpl = DishQuestionTemplates.findById(structuredResult.templateId)
                 val orderedTemplates = if (aiTpl != null) {
@@ -540,7 +545,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
                 simpleLanguage = simpleLanguage,
                 dietaryPreferences = dietaryPreferences
             )
-            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false)
+            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false, enableWebSearch = true)
             if (!text.isNullOrBlank()) {
                 return@withContext text.replace("**", "").trim() to model
             }
@@ -577,7 +582,7 @@ class PhotoFoodAnalyzer(private val context: Context) {
             val prompt = GeminiExtrasParser.buildCoachPrompt(
                 totals, waterMl, targets, report, simpleLanguage, dietaryPreferences
             )
-            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false)
+            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false, enableWebSearch = true)
             if (!text.isNullOrBlank()) {
                 return@withContext text.replace("**", "").trim() to model
             }
@@ -594,56 +599,93 @@ class PhotoFoodAnalyzer(private val context: Context) {
         fallback to null
     }
 
+    /**
+     * Wenn die KI ein Produkt erkennt, das nicht in der lokalen Datenbank steht, sucht NutriCheck
+     * automatisch live bei Open Food Facts (Internet) nach echten Hersteller-Nährwerten!
+     */
+    private suspend fun enrichUnknownIngredientsFromInternet(
+        result: StructuredGeminiPhotoResult,
+        localCatalog: List<FoodCatalogEntity>
+    ): StructuredGeminiPhotoResult {
+        val localNames = localCatalog.map { it.name.lowercase() }.toSet()
+        val enriched = result.recognizedIngredients.map { rec ->
+            val current = rec.matchedCatalogItem
+            val isFallbackOnly = current == null || current.category == "Foto-KI-Erkennung"
+            if (isFallbackOnly && rec.name.length >= 3 && rec.name.lowercase() !in localNames) {
+                val onlineMatch = runCatching {
+                    offClient.searchGermanProducts(rec.name).firstOrNull()
+                }.getOrNull()
+                if (onlineMatch != null && onlineMatch.calPer100g > 0.0) {
+                    rec.copy(matchedCatalogItem = onlineMatch)
+                } else {
+                    rec
+                }
+            } else {
+                rec
+            }
+        }
+        return result.copy(recognizedIngredients = enriched)
+    }
+
     private fun callGeminiText(
         prompt: String,
         apiKey: String,
-        expectJson: Boolean
+        expectJson: Boolean,
+        enableWebSearch: Boolean = false
     ): Triple<String?, String?, String?> {
         val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
         val allToTry = endpoints + discoverDynamicAiStudioEndpoints(apiKey).filter { dyn ->
             endpoints.none { it.url == dyn.url }
         }
-        val bodyJson = JSONObject().apply {
+        fun buildPayload(withSearch: Boolean): String = JSONObject().apply {
             put("contents", JSONArray().put(
                 JSONObject().apply {
                     put("role", "user")
                     put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 }
             ))
+            if (withSearch && !expectJson) {
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
             put("generationConfig", JSONObject().apply {
                 if (expectJson) put("responseMimeType", "application/json")
                 put("temperature", if (expectJson) 0.2 else 0.5)
             })
         }.toString()
 
+        val searchModes = if (enableWebSearch && !expectJson) listOf(true, false) else listOf(false)
         var lastError: String? = null
-        for (ep in allToTry) {
-            try {
-                val req = Request.Builder()
-                    .url(ep.url)
-                    .header("x-goog-api-key", apiKey)
-                    .post(bodyJson.toRequestBody("application/json".toMediaType()))
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        lastError = "HTTP ${resp.code} (${ep.modelName})"
-                        return@use
+        for (withSearch in searchModes) {
+            val bodyJson = buildPayload(withSearch)
+            for (ep in allToTry) {
+                try {
+                    val req = Request.Builder()
+                        .url(ep.url)
+                        .header("x-goog-api-key", apiKey)
+                        .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            lastError = "HTTP ${resp.code} (${ep.modelName})"
+                            return@use
+                        }
+                        val json = JSONObject(resp.body?.string() ?: return@use)
+                        val text = json.optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optString("text")
+                            ?.trim()
+                        if (!text.isNullOrBlank()) {
+                            GeminiEndpointResolver.rememberWorking(apiKey, ep)
+                            val label = if (withSearch) "${ep.modelName} + Websuche" else ep.modelName
+                            return Triple(label, text, null)
+                        }
                     }
-                    val json = JSONObject(resp.body?.string() ?: return@use)
-                    val text = json.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text")
-                        ?.trim()
-                    if (!text.isNullOrBlank()) {
-                        GeminiEndpointResolver.rememberWorking(apiKey, ep)
-                        return Triple(ep.modelName, text, null)
-                    }
+                } catch (_: Exception) {
+                    lastError = "Keine Internetverbindung"
                 }
-            } catch (_: Exception) {
-                lastError = "Keine Internetverbindung"
             }
         }
         return Triple(null, null, lastError)
