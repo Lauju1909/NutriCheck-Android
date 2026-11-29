@@ -66,6 +66,50 @@ Regeln:
 - ${if (simpleLanguage) "Formuliere sehr kurz und in einfacher Sprache." else "Formuliere klar und freundlich auf Deutsch."}
 """.trimIndent()
 
+    fun buildVoiceAudioMealPrompt(simpleLanguage: Boolean): String = """
+Du bist der Sprach-Assistent einer barrierefreien deutschen Ernährungs-App.
+Höre dir die beigefügte deutsche Sprachaufnahme des Nutzers sorgfältig an. Der Nutzer erzählt, was er gegessen oder getrunken hat.
+
+Antworte AUSSCHLIESSLICH mit gültigem JSON (ohne Markdown):
+{
+  "transcript": "Wörtliche oder sauber verständliche deutsche Niederschrift dessen, was der Nutzer gesagt hat",
+  "title": "Kurzer deutscher Name der Mahlzeit",
+  "mealType": "BREAKFAST oder LUNCH oder DINNER oder SNACK (oder null wenn unklar)",
+  "ingredients": [
+    {
+      "name": "Deutscher Grundzutaten-Name (z. B. Karotten, Vollkornbrot, Butter)",
+      "grams": 100,
+      "calPer100g": 130,
+      "proteinPer100g": 4.5,
+      "carbsPer100g": 24.0,
+      "fatPer100g": 1.2,
+      "fiberPer100g": 2.5,
+      "sugarPer100g": 1.0,
+      "saltPer100g": 0.4
+    }
+  ],
+  "followUpQuestions": [
+    {
+      "question": "Kurze Rückfrage nur wenn es mehrere realistische Möglichkeiten gibt?",
+      "required": true,
+      "multiSelect": false,
+      "options": [
+        {"label": "Vollkornnudeln", "catalogHint": "Vollkornnudeln (gekocht)", "grams": 150},
+        {"label": "Weizennudeln", "catalogHint": "Weizennudeln (gekocht)", "grams": 150}
+      ]
+    }
+  ]
+}
+Regeln:
+- Gib in "transcript" genau wieder, was der Nutzer auf der Aufnahme gesagt hat.
+- Nutze bei Markenprodukten oder unklaren Produkten zuerst die Websuche, um genau zu prüfen, welches Produkt und welche realistischen Varianten gemeint sind, BEVOR du Rückfragen stellst!
+- Zerlege zusammengesetzte Gerichte ehrlich in konkrete Einzelzutaten und lasse NICHTS weg, was der Nutzer genannt hat.
+- Beachte, ob der Nutzer sagt, dass etwas selber gemacht, gekauft/fertig oder auswärts (Restaurant/Kantine) war, und passe Salz/Fett/Zucker realistisch an.
+- Stelle NUR dann eine Rückfrage (0 bis maximal 2), wenn etwas wirklich mehrdeutig ist (z. B. selber gemacht vs. gekauft, Brotsorte, Nudelsorte, Milch vs. Haferdrink, Soße). Wenn alles klar gesagt wurde, gib "followUpQuestions": [] zurück.
+- SEHR WICHTIG – OHNE NACHSCHAUEN BEANTWORTBAR: Alle Fragen und Antwort-Optionen müssen sofort aus dem Kopf ohne Nachschauen auf einer Verpackung beantwortbar sein (keine Prozentzahlen, keine Grammzahlen, keine Markennamen – nur einfache Alltagswörter!).
+- ${if (simpleLanguage) "Formuliere sehr kurz und in einfacher Sprache." else "Formuliere klar und freundlich auf Deutsch."}
+""".trimIndent()
+
     const val NUTRITION_LABEL_PROMPT: String = """
 Lies die Nährwerttabelle auf dieser Verpackung sorgfältig auf Deutsch ab (Werte pro 100 g oder 100 ml).
 Antworte AUSSCHLIESSLICH mit gültigem JSON (ohne Markdown):
@@ -314,6 +358,7 @@ ${if (simpleLanguage) "Wichtig: Schreibe in sehr einfacher Sprache, kurze Sätze
         val cleaned = extractJsonObject(rawText) ?: return null
         return runCatching {
             val root = JSONObject(cleaned)
+            val transcript = root.optString("transcript").trim().ifBlank { originalInput }
             val title = root.optString("title").trim().ifBlank { "Mahlzeit" }
             val mealTypeStr = root.optString("mealType").trim().uppercase()
             val detectedType = runCatching { MealType.valueOf(mealTypeStr) }.getOrNull()
@@ -326,15 +371,43 @@ ${if (simpleLanguage) "Wichtig: Schreibe in sehr einfacher Sprache, kurze Sätze
                     val name = obj.optString("name").trim()
                     if (name.isBlank()) continue
                     val grams = obj.optDouble("grams", 100.0).takeIf { !it.isNaN() && it > 0 } ?: 100.0
-                    val matched = GeminiPhotoParser.matchCatalogItem(name, catalog) ?: continue
-                    ingredients.add(
-                        DraftIngredient(
-                            name = matched.name,
-                            grams = grams.coerceIn(5.0, 1500.0).roundToInt().toDouble(),
-                            per100g = matched.per100gProfile(),
-                            fromDatabase = true
+                    val matched = GeminiPhotoParser.matchCatalogItem(name, catalog)
+                    if (matched != null) {
+                        ingredients.add(
+                            DraftIngredient(
+                                name = matched.name,
+                                grams = grams.coerceIn(5.0, 1500.0).roundToInt().toDouble(),
+                                per100g = matched.per100gProfile(),
+                                fromDatabase = true
+                            )
                         )
-                    )
+                    } else if (obj.has("calPer100g")) {
+                        val protein = obj.optDouble("proteinPer100g", 4.0).safeNonNeg().coerceAtMost(100.0)
+                        val carbs = obj.optDouble("carbsPer100g", 12.0).safeNonNeg().coerceAtMost(100.0)
+                        val fat = obj.optDouble("fatPer100g", 3.5).safeNonNeg().coerceAtMost(100.0)
+                        val fiber = obj.optDouble("fiberPer100g", 2.0).safeNonNeg().coerceAtMost(45.0)
+                        val sugar = obj.optDouble("sugarPer100g", 2.0).safeNonNeg().coerceAtMost(carbs)
+                        val salt = obj.optDouble("saltPer100g", 0.4).safeNonNeg().coerceAtMost(15.0)
+                        val kcal = obj.optDouble("calPer100g", protein * 4 + carbs * 4 + fat * 9 + fiber * 2)
+                            .safeNonNeg().coerceIn(0.0, 900.0)
+                        ingredients.add(
+                            DraftIngredient(
+                                name = name,
+                                grams = grams.coerceIn(5.0, 1500.0).roundToInt().toDouble(),
+                                per100g = NutrientProfile(
+                                    calories = kcal,
+                                    protein = protein,
+                                    carbs = carbs,
+                                    fat = fat,
+                                    saturatedFat = (fat * 0.3).coerceAtMost(fat),
+                                    fiber = fiber,
+                                    sugar = sugar,
+                                    salt = salt
+                                ),
+                                fromDatabase = false
+                            )
+                        )
+                    }
                 }
             }
 
@@ -398,7 +471,7 @@ ${if (simpleLanguage) "Wichtig: Schreibe in sehr einfacher Sprache, kurze Sätze
             }
 
             ParsedMealInput(
-                rawText = originalInput,
+                rawText = transcript,
                 suggestedTitle = title,
                 detectedMealType = detectedType,
                 detectedPortionSize = PortionSize.MEDIUM,

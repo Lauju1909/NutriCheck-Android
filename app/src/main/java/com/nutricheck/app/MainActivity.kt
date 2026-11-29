@@ -322,6 +322,9 @@ fun NutriCheckApp(
                         onParseSmart = { text, cb ->
                             vm.parseVoiceMealSmart(text, profile.simpleLanguage, cb)
                         },
+                        onParseVoiceAudio = { audioFile, cb ->
+                            vm.parseVoiceAudioSmart(audioFile, profile.simpleLanguage, cb)
+                        },
                         onBack = {
                             speechHelper.stop()
                             navController.popBackStack()

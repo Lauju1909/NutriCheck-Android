@@ -138,4 +138,30 @@ class GeminiExtrasParserTest {
         assertEquals(1, salamiSwaps.size)
         assertEquals("Kochschinken (mager)", salamiSwaps.first().betterName)
     }
+
+    @Test
+    fun parsesAudioVoiceMealWithTranscriptAndFallbackIngredient() {
+        val prompt = GeminiExtrasParser.buildVoiceAudioMealPrompt(simpleLanguage = true)
+        assertTrue(prompt.contains("transcript"))
+        assertTrue(prompt.contains("OHNE NACHSCHAUEN"))
+
+        val json = """
+            {
+              "transcript": "Ich habe mittags selber gemachte Linsensuppe mit einer Scheibe Vollkornbrot gegessen",
+              "title": "Selber gemachte Linsensuppe",
+              "mealType": "LUNCH",
+              "ingredients": [
+                {"name": "Linsen (gekocht)", "grams": 200},
+                {"name": "Spezial-Kräutercroutons", "grams": 20, "calPer100g": 410, "proteinPer100g": 11.0, "carbsPer100g": 68.0, "fatPer100g": 9.0, "fiberPer100g": 4.0, "sugarPer100g": 3.0, "saltPer100g": 1.2}
+              ],
+              "followUpQuestions": []
+            }
+        """.trimIndent()
+
+        val parsed = GeminiExtrasParser.parseVoiceMealResponse(json, "Sprachaufnahme", FoodCatalogSeed.items, true)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.rawText.contains("selber gemachte Linsensuppe"))
+        assertEquals(MealType.LUNCH, parsed.detectedMealType)
+        assertEquals(2, parsed.recognizedIngredients.size)
+    }
 }

@@ -459,6 +459,34 @@ class PhotoFoodAnalyzer(
         null to err
     }
 
+    suspend fun parseVoiceAudioWithAi(
+        audioFile: File,
+        apiKey: String,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean
+    ): Triple<ParsedMealInput?, String?, String?> = withContext(Dispatchers.IO) {
+        try {
+            val trimmed = apiKey.trim()
+            if (trimmed.isBlank()) {
+                return@withContext Triple(
+                    null,
+                    null,
+                    "Für die direkte KI-Sprachaufnahme bitte zuerst im Profil deinen kostenlosen KI-API-Key eintragen (oder unten System-Diktat nutzen)."
+                )
+            }
+            val prompt = GeminiExtrasParser.buildVoiceAudioMealPrompt(simpleLanguage)
+            val (model, text, err) = runGeminiWithAudio(audioFile, trimmed, prompt)
+            if (text != null) {
+                val parsed = GeminiExtrasParser.parseVoiceMealResponse(text, "Sprachaufnahme", catalog, simpleLanguage)
+                if (parsed != null) return@withContext Triple(parsed, model, null)
+                return@withContext Triple(null, model, "Die Sprachaufnahme konnte nicht sicher ausgewertet werden – bitte kurz und deutlich wiederholen.")
+            }
+            Triple(null, null, err ?: "KI war gerade nicht erreichbar.")
+        } finally {
+            runCatching { audioFile.delete() }
+        }
+    }
+
     suspend fun scanNutritionLabelPhoto(
         uri: Uri,
         localFilePath: String?,
@@ -816,6 +844,85 @@ class PhotoFoodAnalyzer(
                     }
                 } catch (_: Exception) {
                     lastError = "Keine Internetverbindung zur KI – Offline-Erkennung genutzt."
+                }
+            }
+        }
+        Triple(null, null, lastError)
+    }
+
+    private suspend fun runGeminiWithAudio(
+        audioFile: File,
+        apiKey: String,
+        promptText: String
+    ): Triple<String?, String?, String?> = withContext(Dispatchers.IO) {
+        val endpoints = GeminiEndpointResolver.resolveEndpoints(apiKey)
+        if (endpoints.isEmpty()) return@withContext Triple(null, null, "Kein KI-API-Key hinterlegt.")
+
+        val bytes = runCatching { audioFile.readBytes() }.getOrNull()
+        if (bytes == null || bytes.size < 256) {
+            return@withContext Triple(null, null, "Die Sprachaufnahme war zu kurz oder leer – bitte nochmal kurz sprechen.")
+        }
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+        fun buildAudioPayload(withSearch: Boolean): String = JSONObject().apply {
+            put("contents", JSONArray().put(
+                JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray()
+                        .put(JSONObject().put("text", promptText))
+                        .put(JSONObject().put("inlineData", JSONObject()
+                            .put("mimeType", "audio/mp4")
+                            .put("data", b64)))
+                    )
+                }
+            ))
+            if (withSearch) {
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
+            put("generationConfig", JSONObject().apply {
+                if (!withSearch) put("responseMimeType", "application/json")
+                put("temperature", 0.2)
+            })
+        }.toString()
+
+        var lastError: String? = null
+        val allToTry = endpoints + discoverDynamicAiStudioEndpoints(apiKey).filter { dyn ->
+            endpoints.none { it.url == dyn.url }
+        }
+        for (withSearch in listOf(true, false)) {
+            val payload = buildAudioPayload(withSearch)
+            for (ep in allToTry) {
+                try {
+                    val req = Request.Builder()
+                        .url(ep.url)
+                        .header("x-goog-api-key", apiKey)
+                        .post(payload.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            lastError = when (resp.code) {
+                                401, 403 -> "API-Key ungültig oder ohne Berechtigung (HTTP ${resp.code})."
+                                429 -> "KI-Tageslimit vorübergehend erreicht (HTTP 429)."
+                                else -> "KI-Audio-Auswertung fehlgeschlagen (HTTP ${resp.code}, ${ep.modelName})."
+                            }
+                            return@use
+                        }
+                        val json = JSONObject(resp.body?.string() ?: return@use)
+                        val text = json.optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optString("text")
+                            ?.trim()
+                        if (!text.isNullOrBlank()) {
+                            GeminiEndpointResolver.rememberWorking(apiKey, ep)
+                            val label = if (withSearch) "${ep.modelName} (Audio + Websuche)" else "${ep.modelName} (Audio)"
+                            return@withContext Triple(label, text, null)
+                        }
+                    }
+                } catch (_: Exception) {
+                    lastError = "Keine Internetverbindung zur KI."
                 }
             }
         }

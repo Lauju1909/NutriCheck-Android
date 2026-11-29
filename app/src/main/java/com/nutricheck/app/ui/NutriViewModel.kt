@@ -787,6 +787,24 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun parseVoiceAudioSmart(
+        audioFile: java.io.File,
+        simpleLanguage: Boolean,
+        onResult: (com.nutricheck.app.domain.ParsedMealInput?, String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val currentCatalog = catalog.value
+            val (parsed, modelName, err) = photoAnalyzer.parseVoiceAudioWithAi(
+                audioFile = audioFile,
+                apiKey = freshKey,
+                catalog = currentCatalog,
+                simpleLanguage = simpleLanguage
+            )
+            onResult(parsed, modelName, err)
+        }
+    }
+
     fun scanNutritionLabel(
         uri: Uri,
         localFilePath: String?,

@@ -1,7 +1,9 @@
 package com.nutricheck.app.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,13 +28,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -46,13 +52,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -61,6 +71,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.nutricheck.app.data.local.FoodCatalogEntity
 import com.nutricheck.app.domain.CookingAccuracyHelper
 import com.nutricheck.app.domain.NaturalLanguageMealParser
@@ -73,6 +84,9 @@ import com.nutricheck.app.model.DraftIngredient
 import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientProfile
 import com.nutricheck.app.ui.theme.LocalHighContrast
+import com.nutricheck.app.util.VoiceAudioRecorder
+import java.io.File
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -91,13 +105,35 @@ fun VoiceMealInputScreen(
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
     onParseSmart: (String, (ParsedMealInput, String?) -> Unit) -> Unit,
+    onParseVoiceAudio: (File, (ParsedMealInput?, String?, String?) -> Unit) -> Unit,
     onBack: () -> Unit,
     onSaveDirectly: (String, MealType, List<DraftIngredient>) -> Unit,
     onOpenInEditor: (String, MealType, List<DraftIngredient>) -> Unit,
     onOpenDishWizard: () -> Unit
 ) {
+    val context = LocalContext.current
     val highContrast = LocalHighContrast.current
     val cardBorder = if (highContrast) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null
+
+    val audioRecorder = remember(context) { VoiceAudioRecorder(context) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(audioRecorder) {
+        onDispose {
+            audioRecorder.cancel()
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            recordingSeconds = 0
+            while (isRecording) {
+                delay(1000L)
+                recordingSeconds += 1
+            }
+        }
+    }
 
     var inputText by remember { mutableStateOf("") }
     var parsed by remember { mutableStateOf<ParsedMealInput?>(null) }
@@ -108,6 +144,57 @@ fun VoiceMealInputScreen(
     var voiceError by remember { mutableStateOf<String?>(null) }
     var isAnalyzingVoice by remember { mutableStateOf(false) }
     var voiceEngineNote by remember { mutableStateOf<String?>(null) }
+
+    fun startAudioRecording() {
+        onStopSpeaking()
+        voiceError = null
+        audioRecorder.start()
+            .onSuccess {
+                isRecording = true
+            }
+            .onFailure {
+                isRecording = false
+                voiceError = "Mikrofon-Aufnahme konnte nicht gestartet werden. Bitte prüfe die Mikrofon-Berechtigung."
+            }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startAudioRecording()
+        } else {
+            voiceError = "Für die Sprachaufnahme braucht NutriCheck die Mikrofon-Berechtigung."
+        }
+    }
+
+    fun stopAndSendAudio() {
+        isRecording = false
+        val audioFile = audioRecorder.stopAndGetFile()
+        if (audioFile == null) {
+            voiceError = "Die Aufnahme war zu kurz – bitte kurz sprechen und danach auf Stoppen & senden drücken."
+            return
+        }
+        voiceError = null
+        isAnalyzingVoice = true
+        onParseVoiceAudio(audioFile) { result, usedModel, err ->
+            isAnalyzingVoice = false
+            if (result != null) {
+                parsed = result
+                if (result.rawText.isNotBlank()) {
+                    inputText = result.rawText
+                    preparationOrigin = CookingAccuracyHelper.detectPreparationOrigin(result.rawText)
+                }
+                voiceEngineNote = usedModel?.let { "KI hat deine Aufnahme gehört ($it)" } ?: "KI-Audio-Auswertung"
+                result.detectedMealType?.let { chosenMealType = it }
+                selectedIngredientNames = result.recognizedIngredients.map { it.name }.toSet()
+                questionAnswers.clear()
+                onSpeakText(result.spokenSummary)
+            } else {
+                voiceError = err ?: "Die Sprachaufnahme konnte nicht ausgewertet werden."
+            }
+        }
+    }
 
     fun analyzeInput(text: String, speakAfter: Boolean) {
         val cleaned = text.trim()
@@ -212,37 +299,145 @@ fun VoiceMealInputScreen(
                 }
             }
 
-            // Großer 64dp Mikrofon-Button (100 % kostenlose Android Spracheingabe)
+            // Echte Sprachaufnahme (Aufnehmen -> Stoppen & direkt an KI senden) + Offline-System-Diktat
             item {
-                Button(
-                    onClick = {
-                        onStopSpeaking()
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "de-DE")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Sag einfach, was du gegessen hast…")
+                if (isRecording) {
+                    val mins = recordingSeconds / 60
+                    val secs = recordingSeconds % 60
+                    val timeLabel = "%d:%02d".format(mins, secs)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        border = cardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "● Aufnahme läuft ($timeLabel) – sprich einfach frei drauflos!",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = "Kein Zeitlimit: Du kannst in Ruhe Pausen machen. Drücke danach einfach auf „Stoppen & an KI senden“.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Button(
+                                onClick = { stopAndSendAudio() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 64.dp)
+                                    .semantics {
+                                        contentDescription = "Aufnahme stoppen und direkt an die KI senden"
+                                    }
+                            ) {
+                                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Stoppen & an KI senden",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    isRecording = false
+                                    audioRecorder.cancel()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Aufnahme abbrechen")
+                            }
                         }
-                        runCatching {
-                            speechLauncher.launch(intent)
-                        }.onFailure {
-                            voiceError = "Auf diesem Gerät ist keine Sprach-App aktiv. Du kannst unten eintippen oder das Mikrofon deiner Tastatur nutzen."
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    startAudioRecording()
+                                } else {
+                                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            enabled = !isAnalyzingVoice,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .semantics {
+                                    contentDescription = "Sprachaufnahme starten. Sprich frei, was du gegessen hast, und drücke danach auf Stoppen und an KI senden."
+                                }
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Sprachaufnahme starten (KI hört zu)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .semantics {
-                            contentDescription = "Spracheingabe starten. Tippe hier und sag auf Deutsch, was du gegessen hast."
+
+                        OutlinedButton(
+                            onClick = {
+                                onStopSpeaking()
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "de-DE")
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Sag einfach, was du gegessen hast…")
+                                }
+                                runCatching {
+                                    speechLauncher.launch(intent)
+                                }.onFailure {
+                                    voiceError = "Auf diesem Gerät ist keine Sprach-App aktiv. Du kannst die Sprachaufnahme oben nutzen oder unten eintippen."
+                                }
+                            },
+                            enabled = !isAnalyzingVoice,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Oder Offline-System-Diktat (ohne KI-Key)")
                         }
-                ) {
-                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(26.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Jetzt sprechen (Mikrofon)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    }
+                }
+            }
+
+            if (isAnalyzingVoice) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        border = cardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                            Text(
+                                text = "KI hört deine Sprachaufnahme an und erkennt alle Zutaten…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
 
