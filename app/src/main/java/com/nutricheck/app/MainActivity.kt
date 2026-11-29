@@ -231,6 +231,7 @@ fun NutriCheckApp(
                         },
                         onSpeakCoachText = { speechHelper.speak(it) },
                         onRequestHonestEvaluation = { cb -> vm.requestHonestDailyEvaluation(cb) },
+                        onRequestMealEvaluation = { mealType, cb -> vm.requestMealEvaluation(mealType, cb) },
                         onRequestCoachTip = { cb -> vm.requestDailyCoachTip(cb) },
                         onOpenVoiceInput = {
                             navController.navigate(Routes.VOICE)

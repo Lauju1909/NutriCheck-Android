@@ -156,6 +156,17 @@ data class OptimalReport(
     val foodSuggestions: List<NutrientFoodSuggestion> = emptyList()
 )
 
+data class MealEvaluation(
+    val mealType: MealType,
+    val status: NutrientStatus,
+    val statusLabel: String,
+    val positives: List<String>,
+    val missingOrLow: List<String>,
+    val tooHigh: List<String>,
+    val tip: String,
+    val spokenSummary: String
+)
+
 data class DailyTargets(
     val nutrients: NutrientProfile,
     val waterMl: Int

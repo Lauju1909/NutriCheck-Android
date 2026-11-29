@@ -825,6 +825,24 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestMealEvaluation(mealType: MealType, onResult: (String, String?) -> Unit) {
+        viewModelScope.launch {
+            val freshProfile = repository.getProfileOnce()
+            val targets = dailyTargets.value
+            val typeMeals = mealsForSelectedDate.value.filter { it.meal.mealTypeEnum() == mealType }
+            val (text, model) = photoAnalyzer.generateHonestMealEvaluation(
+                mealType = mealType,
+                meals = typeMeals,
+                targets = targets,
+                catalog = catalog.value,
+                simpleLanguage = freshProfile.simpleLanguage,
+                apiKey = freshProfile.geminiApiKey,
+                dietaryPreferences = _dietaryPreferences.value
+            )
+            onResult(text, model)
+        }
+    }
+
     fun requestDailyCoachTip(onResult: (String, String?) -> Unit) {
         viewModelScope.launch {
             val freshProfile = repository.getProfileOnce()

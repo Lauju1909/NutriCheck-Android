@@ -2,11 +2,14 @@ package com.nutricheck.app.domain
 
 import com.nutricheck.app.data.FoodCatalogSeed
 import com.nutricheck.app.data.local.FoodCatalogEntity
+import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.data.local.UserProfileEntity
 import com.nutricheck.app.model.DailyTargets
 import com.nutricheck.app.model.FoodRecommendation
 import com.nutricheck.app.model.Gender
 import com.nutricheck.app.model.HonestyMetrics
+import com.nutricheck.app.model.MealEvaluation
+import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientEvaluation
 import com.nutricheck.app.model.NutrientFoodSuggestion
 import com.nutricheck.app.model.NutrientProfile
@@ -139,6 +142,229 @@ object OptimalCheckEngine {
             evaluations = evals,
             tips = tips,
             foodSuggestions = suggestions
+        )
+    }
+
+    /**
+     * Sofortige Offline-Auswertung für eine einzelne Mahlzeit-Sektion
+     * (Frühstück, Mittagessen, Abendbrot, Zwischendurch):
+     * zeigt direkt, was gut war, was zu wenig ist / fehlt, was zu hoch ist und gibt einen konkreten Tipp.
+     */
+    fun evaluateMeal(
+        mealType: MealType,
+        meals: List<MealWithIngredients>,
+        targets: DailyTargets,
+        simpleLanguage: Boolean = false
+    ): MealEvaluation {
+        if (meals.isEmpty()) {
+            val emptyTip = if (simpleLanguage) {
+                "Noch nichts bei ${mealType.label} eingetragen."
+            } else {
+                "Trage dein ${mealType.label} ein, um sofort eine Auswertung zu erhalten."
+            }
+            return MealEvaluation(
+                mealType = mealType,
+                status = NutrientStatus.SLIGHTLY_LOW,
+                statusLabel = "Noch offen",
+                positives = emptyList(),
+                missingOrLow = emptyList(),
+                tooHigh = emptyList(),
+                tip = emptyTip,
+                spokenSummary = "${mealType.label}: noch nichts eingetragen."
+            )
+        }
+
+        val totals = meals.fold(NutrientProfile()) { acc, m -> acc + m.totalNutrients }
+        val t = targets.nutrients
+        val share = when (mealType) {
+            MealType.BREAKFAST -> 0.25
+            MealType.LUNCH -> 0.35
+            MealType.DINNER -> 0.30
+            MealType.SNACK -> 0.12
+        }
+        val isMainMeal = mealType != MealType.SNACK
+
+        val fiberGoal = (t.fiber * share).coerceAtLeast(if (isMainMeal) 6.0 else 3.0)
+        val proteinGoal = (t.protein * share).coerceAtLeast(if (isMainMeal) 14.0 else 6.0)
+        val vitCGoal = (t.vitaminC * share).coerceAtLeast(if (isMainMeal) 20.0 else 10.0)
+        val ironGoal = (t.iron * share).coerceAtLeast(if (isMainMeal) 2.5 else 1.0)
+        val folateGoal = (t.folate * share).coerceAtLeast(if (isMainMeal) 60.0 else 25.0)
+        val calciumGoal = (t.calcium * share).coerceAtLeast(if (isMainMeal) 200.0 else 80.0)
+
+        val sugarMax = (t.sugar * (share + 0.08)).coerceAtLeast(12.0)
+        val saltMax = (t.salt * (share + 0.08)).coerceAtLeast(1.2)
+        val satFatMax = (t.saturatedFat * (share + 0.08)).coerceAtLeast(5.0)
+
+        val positives = mutableListOf<String>()
+        val missingOrLow = mutableListOf<String>()
+        val tooHigh = mutableListOf<String>()
+
+        // 1. Ballaststoffe
+        if (totals.fiber >= fiberGoal * 0.85) {
+            positives.add(
+                if (simpleLanguage) "Viel Ballaststoffe (${formatVal(totals.fiber)} g)"
+                else "Gute Ballaststoffe (${formatVal(totals.fiber)} g)"
+            )
+        } else if (totals.fiber < fiberGoal * 0.65) {
+            missingOrLow.add(
+                if (simpleLanguage) "Ballaststoffe (${formatVal(totals.fiber)} g)"
+                else "Ballaststoffe (${formatVal(totals.fiber)} g, Richtwert ca. ${formatVal(fiberGoal)} g)"
+            )
+        }
+
+        // 2. Eiweiß
+        if (totals.protein >= proteinGoal * 0.85) {
+            positives.add(
+                if (simpleLanguage) "Viel Eiweiß (${formatVal(totals.protein)} g)"
+                else "Gutes Eiweiß (${formatVal(totals.protein)} g)"
+            )
+        } else if (totals.protein < proteinGoal * 0.65) {
+            missingOrLow.add(
+                if (simpleLanguage) "Eiweiß (${formatVal(totals.protein)} g)"
+                else "Eiweiß (${formatVal(totals.protein)} g, Richtwert ca. ${formatVal(proteinGoal)} g)"
+            )
+        }
+
+        // 3. Vitamin C / Gemüse & Obst
+        if (totals.vitaminC >= vitCGoal * 0.80) {
+            positives.add(
+                if (simpleLanguage) "Viel Vitamin C (${formatVal(totals.vitaminC)} mg)"
+                else "Vitamin C / Gemüse & Obst (${formatVal(totals.vitaminC)} mg)"
+            )
+        } else if (isMainMeal && totals.vitaminC < vitCGoal * 0.45) {
+            missingOrLow.add(
+                if (simpleLanguage) "Vitamin C / Gemüse"
+                else "Vitamin C / frisches Gemüse oder Obst (${formatVal(totals.vitaminC)} mg)"
+            )
+        }
+
+        // 4. Eisen, Folat & Kalzium
+        val goodMicros = mutableListOf<String>()
+        val lowMicros = mutableListOf<String>()
+        if (totals.iron >= ironGoal * 0.85) goodMicros.add("Eisen")
+        else if (isMainMeal && totals.iron < ironGoal * 0.40) lowMicros.add("Eisen")
+
+        if (totals.folate >= folateGoal * 0.85) goodMicros.add("Folat")
+        else if (isMainMeal && totals.folate < folateGoal * 0.40) lowMicros.add("Folat")
+
+        if (totals.calcium >= calciumGoal * 0.85) goodMicros.add("Kalzium")
+        else if (isMainMeal && totals.calcium < calciumGoal * 0.35) lowMicros.add("Kalzium")
+
+        if (goodMicros.isNotEmpty()) {
+            positives.add("Gutes ${goodMicros.joinToString(" & ")}")
+        }
+        if (lowMicros.isNotEmpty()) {
+            missingOrLow.add(lowMicros.joinToString(", "))
+        }
+
+        // 5. Obergrenzen: Zucker, Salz, gesättigte Fette
+        val sugarHigh = totals.sugar > sugarMax
+        val saltHigh = totals.salt > saltMax
+        val satFatHigh = totals.saturatedFat > satFatMax
+
+        if (sugarHigh) {
+            tooHigh.add(
+                if (simpleLanguage) "Zucker (${formatVal(totals.sugar)} g)"
+                else "Zucker (${formatVal(totals.sugar)} g, Richtwert max. ${formatVal(sugarMax)} g)"
+            )
+        }
+        if (saltHigh) {
+            tooHigh.add(
+                if (simpleLanguage) "Salz (${formatVal(totals.salt)} g)"
+                else "Salz (${formatVal(totals.salt)} g, Richtwert max. ${formatVal(saltMax)} g)"
+            )
+        }
+        if (satFatHigh) {
+            tooHigh.add(
+                if (simpleLanguage) "Gesättigte Fette (${formatVal(totals.saturatedFat)} g)"
+                else "Gesättigte Fette (${formatVal(totals.saturatedFat)} g, Richtwert max. ${formatVal(satFatMax)} g)"
+            )
+        }
+
+        if (!sugarHigh && !saltHigh && !satFatHigh &&
+            totals.sugar <= sugarMax * 0.70 &&
+            totals.salt <= saltMax * 0.75 &&
+            totals.saturatedFat <= satFatMax * 0.75
+        ) {
+            positives.add("Wenig Zucker, Salz & gesättigte Fette")
+        }
+
+        val (status, statusLabel) = when {
+            tooHigh.size >= 2 -> NutrientStatus.CRITICAL_HIGH to "Zu viel Zucker/Salz/Fett"
+            missingOrLow.size >= 3 -> NutrientStatus.CRITICAL_LOW to "Wichtige Nährstoffe fehlen"
+            tooHigh.isNotEmpty() -> NutrientStatus.SLIGHTLY_HIGH to "Etwas hoch bei Zucker/Salz/Fett"
+            missingOrLow.size >= 2 -> NutrientStatus.SLIGHTLY_LOW to "Ausbaufähig"
+            missingOrLow.size == 1 && positives.isEmpty() -> NutrientStatus.SLIGHTLY_LOW to "Ausbaufähig"
+            positives.size >= 2 && missingOrLow.isEmpty() && tooHigh.isEmpty() -> NutrientStatus.OPTIMAL to "Ausgewogen & gut"
+            else -> NutrientStatus.OPTIMAL to "Gut"
+        }
+
+        val tip = when {
+            totals.fiber < fiberGoal * 0.65 -> if (simpleLanguage) {
+                "Tipp: Iss Vollkornbrot, Haferflocken, Beeren oder 1 EL Leinsamen dazu."
+            } else {
+                "Tipp: Ergänze Vollkorn, Haferflocken, Beeren, Linsen oder 1 EL Leinsamen für mehr Ballaststoffe."
+            }
+            sugarHigh -> if (simpleLanguage) {
+                "Tipp: Nimm lieber ungesüßten Joghurt oder frisches Obst statt süßer Sachen."
+            } else {
+                "Tipp: Reduziere Zucker z. B. mit ungesüßtem Naturjoghurt, frischem Obst oder Zartbitterschokolade."
+            }
+            saltHigh -> if (simpleLanguage) {
+                "Tipp: Weniger Salz, Fertigsoßen oder salzige Wurst nehmen. Lieber Kräuter nutzen."
+            } else {
+                "Tipp: Würze öfter mit frischen Kräutern und spare bei Fertigsoßen, Brühe oder salzigem Aufschnitt."
+            }
+            satFatHigh -> if (simpleLanguage) {
+                "Tipp: Lieber Rapsöl, Olivenöl oder Nüsse statt Butter, Sahne oder fetter Wurst."
+            } else {
+                "Tipp: Tausche Sahne, Butter oder fette Wurst öfter gegen Raps-/Olivenöl, Nüsse oder mageres Eiweiß."
+            }
+            totals.protein < proteinGoal * 0.65 -> if (simpleLanguage) {
+                "Tipp: Iss etwas Eiweiß dazu, z. B. Quark, Ei, Joghurt, Fisch oder Hülsenfrüchte."
+            } else {
+                "Tipp: Ergänze eine gute Eiweißquelle wie Skyr, Magerquark, Ei, Tofu, Fisch oder Hülsenfrüchte."
+            }
+            isMainMeal && totals.vitaminC < vitCGoal * 0.45 -> if (simpleLanguage) {
+                "Tipp: Eine Handvoll Paprika, Tomaten, Brokkoli oder Obst bringt Vitamin C."
+            } else {
+                "Tipp: Eine Portion Paprika, Brokkoli, Tomaten oder Obst liefert Vitamin C und verbessert die Eisenaufnahme."
+            }
+            lowMicros.isNotEmpty() -> if (simpleLanguage) {
+                "Tipp: Grünes Gemüse, Vollkorn, Nüsse oder Milchprodukte liefern wichtige Mineralstoffe."
+            } else {
+                "Tipp: Grünes Gemüse, Vollkorn, Nüsse oder Milchprodukte helfen bei ${lowMicros.joinToString(" und ")}."
+            }
+            else -> if (simpleLanguage) {
+                "Super ${mealType.label}! Gut gemischt – weiter so."
+            } else {
+                "Starkes ${mealType.label}! Ausgewogene Kombination – mach genau so weiter."
+            }
+        }
+
+        val spokenSummary = buildString {
+            append("${mealType.label}: $statusLabel. ")
+            if (positives.isNotEmpty()) {
+                append("Gut: ${positives.joinToString(", ")}. ")
+            }
+            if (missingOrLow.isNotEmpty()) {
+                append("Zu wenig oder fehlt: ${missingOrLow.joinToString(", ")}. ")
+            }
+            if (tooHigh.isNotEmpty()) {
+                append("Zu hoch: ${tooHigh.joinToString(", ")}. ")
+            }
+            append(tip)
+        }.trim()
+
+        return MealEvaluation(
+            mealType = mealType,
+            status = status,
+            statusLabel = statusLabel,
+            positives = positives,
+            missingOrLow = missingOrLow,
+            tooHigh = tooHigh,
+            tip = tip,
+            spokenSummary = spokenSummary
         )
     }
 

@@ -173,4 +173,74 @@ class RecipeAndPlausibilityTest {
         assertEquals(50, honesty.exactPercent)
         assertTrue(honesty.summaryText.contains("50 %"))
     }
+
+    @Test
+    fun plausibilityCheckerBlocksZeroKcalHighFiberAndExtremeMicronutrientsAndSplitSeeds() {
+        // 1. 0 kcal + hohe Ballaststoffe blockieren
+        val zeroKcalHighFiber = PlausibilityChecker.validateCustomFoodPer100g(
+            NutrientProfile(calories = 0.0, fiber = 25.0)
+        )
+        assertTrue("0 kcal bei 25 g Ballaststoffen muss blockiert werden", !zeroKcalHighFiber.isValid)
+
+        // 2. Unrealistische Mikronährstoffe blockieren
+        val fakeMicros = PlausibilityChecker.validateCustomFoodPer100g(
+            NutrientProfile(calories = 100.0, carbs = 20.0, protein = 5.0, vitaminC = 5000.0)
+        )
+        assertTrue("5000 mg Vitamin C pro 100 g muss blockiert werden", !fakeMicros.isValid)
+
+        // 3. Negative Mikronährstoffe blockieren
+        val negMicros = PlausibilityChecker.validateCustomFoodPer100g(
+            NutrientProfile(calories = 100.0, carbs = 25.0, iron = -2.0)
+        )
+        assertTrue("Negative Mikronährstoffe müssen blockiert werden", !negMicros.isValid)
+
+        // 4. Aufgeteilte Samen (> 80 g kombiniert) warnen
+        val flax = FoodCatalogSeed.items.first { it.name.contains("Leinsamen") }
+        val splitSeeds = listOf(
+            DraftIngredient(name = "Leinsamen", grams = 45.0, per100g = flax.per100gProfile()),
+            DraftIngredient(name = "Chiasamen", grams = 45.0, per100g = flax.per100gProfile())
+        )
+        val splitWarnings = PlausibilityChecker.checkDraftIngredients(splitSeeds)
+        assertTrue(
+            "Aufgeteilte Samen (> 80 g kombiniert) müssen warnen: $splitWarnings",
+            splitWarnings.any { it.contains("Samen/Kleie") }
+        )
+
+        // 5. Kalorien nach Foto-Aufnahme drastisch gesenkt
+        val photoCalDrop = PlausibilityChecker.checkEditIntegrity(
+            originalTitle = "Pizza",
+            newTitle = "Pizza",
+            originalFiber = 4.0,
+            newFiber = 4.0,
+            isFromPhoto = true,
+            originalCalories = 750.0,
+            newCalories = 200.0
+        )
+        assertNotNull("Starker Kalorienabfall nach Foto muss warnen", photoCalDrop)
+    }
+
+    @Test
+    fun foodLabelMapperUsesWordBoundaryMatching() {
+        val donutHints = com.nutricheck.app.domain.FoodLabelMapper.mapLabels(
+            listOf("Donut"),
+            FoodCatalogSeed.items
+        )
+        assertTrue(
+            "Donut darf nicht als Nüsse gematcht werden: ${donutHints.germanLabels}",
+            donutHints.germanLabels.none { it == "Nüsse" }
+        )
+
+        val berriesHints = com.nutricheck.app.domain.FoodLabelMapper.mapLabels(
+            listOf("Berries", "Nuts"),
+            FoodCatalogSeed.items
+        )
+        assertTrue(
+            "Plural 'Nuts' muss als Nüsse erkannt werden: ${berriesHints.germanLabels}",
+            "Nüsse" in berriesHints.germanLabels
+        )
+        assertTrue(
+            "Plural 'Berries' muss als Beeren erkannt werden: ${berriesHints.germanLabels}",
+            "Beeren" in berriesHints.germanLabels
+        )
+    }
 }

@@ -197,6 +197,73 @@ STRENGE REGELN (NIEMALS VERLETZEN!):
 """.trimIndent()
     }
 
+    fun buildMealEvaluationPrompt(
+        mealType: MealType,
+        meals: List<MealWithIngredients>,
+        targets: DailyTargets,
+        offlineEval: com.nutricheck.app.model.MealEvaluation,
+        verifiedSwaps: List<VerifiedSwapFact>,
+        simpleLanguage: Boolean,
+        dietaryPreferences: String = ""
+    ): String {
+        val totals = meals.fold(NutrientProfile()) { acc, m -> acc + m.totalNutrients }
+        val mealLines = meals.joinToString("\n") { m ->
+            val ingDesc = m.ingredients.joinToString("; ") { ing ->
+                val n = ing.totalNutrients()
+                "${ing.name} (${ing.grams.roundToInt()} g: ${n.calories.roundToInt()} kcal, " +
+                    "${OptimalCheckEngine.formatVal(n.fiber)} g Ballaststoffe, " +
+                    "${OptimalCheckEngine.formatVal(n.protein)} g Eiweiß, " +
+                    "${OptimalCheckEngine.formatVal(n.fat)} g Fett, " +
+                    "${OptimalCheckEngine.formatVal(n.saturatedFat)} g ges. Fett, " +
+                    "${OptimalCheckEngine.formatVal(n.sugar)} g Zucker, " +
+                    "${OptimalCheckEngine.formatVal(n.salt)} g Salz)"
+            }
+            "- ${m.meal.title}: $ingDesc"
+        }
+        val swapsBlock = if (verifiedSwaps.isEmpty()) {
+            "Keine eindeutig besseren Produkt-Tausche gefunden."
+        } else {
+            verifiedSwaps.joinToString("\n") { "- Statt ${it.eatenName} → ${it.betterName} (${it.proof})" }
+        }
+        val prefLine = if (dietaryPreferences.isNotBlank()) {
+            "\nAllergien & Vorlieben (STRIKT beachten): $dietaryPreferences"
+        } else {
+            ""
+        }
+
+        return """
+Du bist ein streng faktenbasierter, ehrlicher deutscher Ernährungs-Auswerter in einer barrierefreien App.
+Bewerte AUSSCHLIESSLICH diese eine Mahlzeit: ${mealType.label}.
+
+GEGESSENE ZUTATEN BEI ${mealType.label.uppercase()}:
+$mealLines
+
+SUMME DIESER MAHLZEIT (im Vergleich zum Tagesziel):
+- Kalorien: ${totals.calories.roundToInt()} kcal (Tagesziel: ${targets.nutrients.calories.roundToInt()} kcal)
+- Ballaststoffe: ${OptimalCheckEngine.formatVal(totals.fiber)} g (Tagesziel: ${OptimalCheckEngine.formatVal(targets.nutrients.fiber)} g)
+- Eiweiß: ${OptimalCheckEngine.formatVal(totals.protein)} g (Tagesziel: ${OptimalCheckEngine.formatVal(targets.nutrients.protein)} g)
+- Gesättigte Fette: ${OptimalCheckEngine.formatVal(totals.saturatedFat)} g (Tageslimit: ${OptimalCheckEngine.formatVal(targets.nutrients.saturatedFat)} g)
+- Zucker: ${OptimalCheckEngine.formatVal(totals.sugar)} g (Tageslimit: ${OptimalCheckEngine.formatVal(targets.nutrients.sugar)} g)
+- Salz: ${OptimalCheckEngine.formatVal(totals.salt)} g (Tageslimit: ${OptimalCheckEngine.formatVal(targets.nutrients.salt)} g)
+- Vitamin C: ${OptimalCheckEngine.formatVal(totals.vitaminC)} mg · Eisen: ${OptimalCheckEngine.formatVal(totals.iron)} mg · Folat: ${OptimalCheckEngine.formatVal(totals.folate)} µg · Kalzium: ${OptimalCheckEngine.formatVal(totals.calcium)} mg$prefLine
+
+OFFLINE-VORPRÜFUNG:
+- Status: ${offlineEval.statusLabel}
+- Gut: ${offlineEval.positives.joinToString(", ").ifBlank { "noch keine Highlights" }}
+- Zu wenig / fehlt: ${offlineEval.missingOrLow.joinToString(", ").ifBlank { "nichts Auffälliges" }}
+- Zu hoch: ${offlineEval.tooHigh.joinToString(", ").ifBlank { "nichts Auffälliges" }}
+
+GEPRÜFTE BESSERE ALTERNATIVEN:
+$swapsBlock
+
+AUFGABE & STRENGE REGELN:
+1. Erkläre kurz und ehrlich: Was war bei diesem ${mealType.label} gut? Was war zu wenig oder fehlt (z. B. Ballaststoffe, Eiweiß, Gemüse/Vitamine) oder zu hoch (Zucker, Salz, gesättigte Fette)?
+2. Gib 1 bis 2 konkrete, alltagstaugliche Tipps genau für dieses ${mealType.label}.
+3. Erfinde NICHTS und kritisiere niemals Zutaten, die bereits gut/mager/ballaststoffreich sind.
+4. ${if (simpleLanguage) "Schreibe in sehr einfacher, klarer Sprache, maximal 4 kurze Sätze, ohne Sternchen oder Emojis, gut vorlesbar." else "Schreibe klar, freundlich und gut vorlesbar auf Deutsch (maximal 5 kurze Sätze, keine Markdown-Sternchen)."}
+""".trimIndent()
+    }
+
     fun buildCoachPrompt(
         totals: NutrientProfile,
         waterMl: Int,

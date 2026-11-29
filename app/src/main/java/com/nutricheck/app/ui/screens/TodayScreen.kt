@@ -64,6 +64,7 @@ import com.nutricheck.app.data.local.MealWithIngredients
 import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.model.DailyTargets
 import com.nutricheck.app.model.HonestyMetrics
+import com.nutricheck.app.model.MealEvaluation
 import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientFoodSuggestion
 import com.nutricheck.app.model.NutrientProfile
@@ -92,6 +93,7 @@ fun TodayScreen(
     onToggleSpeakDailyStatus: () -> Unit,
     onSpeakCoachText: (String) -> Unit,
     onRequestHonestEvaluation: ((String, String?) -> Unit) -> Unit,
+    onRequestMealEvaluation: (MealType, (String, String?) -> Unit) -> Unit,
     onRequestCoachTip: ((String, String?) -> Unit) -> Unit,
     onOpenVoiceInput: () -> Unit,
     onAddWater: (Int) -> Unit,
@@ -115,6 +117,9 @@ fun TodayScreen(
     var evalText by remember(selectedDate) { mutableStateOf<String?>(null) }
     var evalModel by remember(selectedDate) { mutableStateOf<String?>(null) }
     var isLoadingEval by remember(selectedDate) { mutableStateOf(false) }
+
+    var mealAiEvalMap by remember(selectedDate) { mutableStateOf<Map<MealType, Pair<String, String?>>>(emptyMap()) }
+    var mealAiLoadingSet by remember(selectedDate) { mutableStateOf<Set<MealType>>(emptySet()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -274,6 +279,32 @@ fun TodayScreen(
                                     onDelete = { onDeleteMeal(m.meal.id) }
                                 )
                             }
+
+                            val mealEval = OptimalCheckEngine.evaluateMeal(
+                                mealType = mealType,
+                                meals = typeMeals,
+                                targets = targets,
+                                simpleLanguage = simpleLanguage
+                            )
+                            val isMealAiLoading = mealType in mealAiLoadingSet
+                            val mealAiResult = mealAiEvalMap[mealType]
+
+                            HorizontalDivider()
+                            MealSectionEvaluationBox(
+                                evaluation = mealEval,
+                                highContrast = highContrast,
+                                cardBorder = cardBorder,
+                                isLoadingAi = isMealAiLoading,
+                                aiResult = mealAiResult,
+                                onRequestAi = {
+                                    mealAiLoadingSet = mealAiLoadingSet + mealType
+                                    onRequestMealEvaluation(mealType) { text, model ->
+                                        mealAiLoadingSet = mealAiLoadingSet - mealType
+                                        mealAiEvalMap = mealAiEvalMap + (mealType to (text to model))
+                                    }
+                                },
+                                onSpeak = onSpeakCoachText
+                            )
                         }
                     }
                 }
@@ -871,5 +902,152 @@ fun NutrientProgressRow(
                 .fillMaxWidth()
                 .height(8.dp)
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MealSectionEvaluationBox(
+    evaluation: MealEvaluation,
+    highContrast: Boolean,
+    cardBorder: BorderStroke?,
+    isLoadingAi: Boolean,
+    aiResult: Pair<String, String?>?,
+    onRequestAi: () -> Unit,
+    onSpeak: (String) -> Unit
+) {
+    val badgeColor = statusColor(evaluation.status)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (highContrast) 1f else 0.55f),
+            shape = RoundedCornerShape(12.dp),
+            border = cardBorder,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Auswertung ${evaluation.spokenSummary}"
+                }
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Auswertung ${evaluation.mealType.label}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        color = badgeColor.copy(alpha = if (highContrast) 0.22f else 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = if (highContrast) BorderStroke(1.dp, badgeColor) else null
+                    ) {
+                        Text(
+                            text = evaluation.statusLabel,
+                            color = badgeColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (evaluation.positives.isNotEmpty()) {
+                    Text(
+                        text = "Gut: ${evaluation.positives.joinToString(" · ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor(NutrientStatus.OPTIMAL),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (evaluation.missingOrLow.isNotEmpty()) {
+                    Text(
+                        text = "Zu wenig / fehlt: ${evaluation.missingOrLow.joinToString(" · ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (evaluation.tooHigh.isNotEmpty()) {
+                    Text(
+                        text = "Zu hoch: ${evaluation.tooHigh.joinToString(" · ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor(NutrientStatus.CRITICAL_HIGH),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text(
+                    text = evaluation.tip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = onRequestAi,
+            enabled = !isLoadingAi,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics {
+                    contentDescription = if (isLoadingAi) {
+                        "KI-Auswertung für ${evaluation.mealType.label} wird geladen."
+                    } else {
+                        "KI-Auswertung für ${evaluation.mealType.label} starten. Bewertet genau diese Mahlzeit und gibt ein bis zwei konkrete Tipps."
+                    }
+                }
+        ) {
+            Text(
+                if (isLoadingAi) "KI prüft ${evaluation.mealType.label}…"
+                else "KI-Auswertung für ${evaluation.mealType.label}"
+            )
+        }
+
+        aiResult?.let { (aiText, aiModel) ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.7f),
+                shape = RoundedCornerShape(12.dp),
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = "KI-Auswertung für ${evaluation.mealType.label}: $aiText"
+                    }
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = aiModel?.let { "KI-Auswertung ${evaluation.mealType.label} ($it)" }
+                            ?: "Auswertung ${evaluation.mealType.label} (offline)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(text = aiText, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(
+                        onClick = { onSpeak(aiText) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Vorlesen")
+                    }
+                }
+            }
+        }
     }
 }

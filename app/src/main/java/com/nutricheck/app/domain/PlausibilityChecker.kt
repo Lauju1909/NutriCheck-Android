@@ -29,9 +29,19 @@ object PlausibilityChecker {
 
         if (profile.calories < 0 || profile.protein < 0 || profile.carbs < 0 ||
             profile.fat < 0 || profile.fiber < 0 || profile.sugar < 0 || profile.salt < 0 ||
-            profile.saturatedFat < 0
+            profile.saturatedFat < 0 || profile.vitaminC < 0 || profile.vitaminD < 0 ||
+            profile.vitaminB12 < 0 || profile.folate < 0 || profile.iron < 0 ||
+            profile.calcium < 0 || profile.magnesium < 0 || profile.potassium < 0
         ) {
             errors.add("Nährwerte dürfen nicht negativ sein.")
+        }
+
+        if (profile.calories > 950.0) {
+            errors.add("Unplausibel: Selbst reines Öl hat maximal ca. 900 kcal pro 100 g.")
+        }
+
+        if (profile.salt > 100.0) {
+            errors.add("Unplausibel: 100 g Lebensmittel können nicht mehr als 100 g Salz enthalten.")
         }
 
         val macroMass = profile.protein + profile.carbs + profile.fat + profile.fiber
@@ -43,6 +53,10 @@ object PlausibilityChecker {
             errors.add("Unplausibel: Über 60 g Ballaststoffe pro 100 g kommen bei normalen Lebensmitteln nicht vor.")
         }
 
+        if (profile.fiber >= 10.0 && profile.calories < profile.fiber * 1.2) {
+            errors.add("Unplausibel: Hohe Ballaststoffe (${profile.fiber.toInt()} g/100 g) bei fast 0 kcal sind unrealistisch.")
+        }
+
         if (profile.sugar > profile.carbs + 2.0) {
             errors.add("Unplausibel: Zucker (${profile.sugar.toInt()} g) kann nicht höher sein als Kohlenhydrate (${profile.carbs.toInt()} g).")
         }
@@ -51,13 +65,21 @@ object PlausibilityChecker {
             errors.add("Unplausibel: Gesättigte Fette können nicht höher sein als Gesamtfett.")
         }
 
+        // Realistische Obergrenzen für Mikronährstoffe pro 100 g (gegen künstliches Grünfärben)
+        if (profile.vitaminC > 2500.0 || profile.vitaminD > 200.0 || profile.vitaminB12 > 250.0 ||
+            profile.folate > 3500.0 || profile.iron > 150.0 || profile.calcium > 2500.0 ||
+            profile.magnesium > 1500.0 || profile.potassium > 5000.0
+        ) {
+            errors.add("Unplausibel: Ein oder mehrere Vitamin-/Mineralstoffwerte liegen weit über natürlichen Lebensmitteln.")
+        }
+
         val expectedKcal = (profile.protein * 4.0) + (profile.carbs * 4.0) + (profile.fat * 9.0) + (profile.fiber * 2.0)
         val diff = abs(profile.calories - expectedKcal)
-        if (expectedKcal > 40.0 && diff > maxOf(65.0, expectedKcal * 0.35)) {
+        if (expectedKcal > 15.0 && diff > maxOf(45.0, expectedKcal * 0.35)) {
             errors.add(
                 "Kalorien passen nicht zu den Makronährstoffen: Laut Eiweiß, Kohlenhydraten und Fett müssten es ca. ${expectedKcal.toInt()} kcal/100 g sein (eingegeben: ${profile.calories.toInt()} kcal)."
             )
-        } else if (expectedKcal > 20.0 && diff > 35.0) {
+        } else if (expectedKcal > 15.0 && diff > 30.0) {
             warnings.add("Hinweis: Kalorien weichen leicht von den Makronährstoffen ab (erwartet ca. ${expectedKcal.toInt()} kcal).")
         }
 
@@ -70,14 +92,16 @@ object PlausibilityChecker {
 
     /**
      * Prüft, ob bei einer bestehenden Mahlzeit nur der Name geändert wurde oder
-     * nach einer Foto-Analyse die Ballaststoffe sprunghaft geändert wurden.
+     * nach einer Foto-Analyse die Ballaststoffe sprunghaft geändert bzw. Kalorien versteckt wurden.
      */
     fun checkEditIntegrity(
         originalTitle: String?,
         newTitle: String,
         originalFiber: Double?,
         newFiber: Double,
-        isFromPhoto: Boolean
+        isFromPhoto: Boolean,
+        originalCalories: Double? = null,
+        newCalories: Double? = null
     ): String? {
         if (originalTitle != null && originalTitle.trim().lowercase() != newTitle.trim().lowercase()) {
             if (originalFiber != null && abs(newFiber - originalFiber) < 0.05) {
@@ -86,6 +110,11 @@ object PlausibilityChecker {
         }
         if (isFromPhoto && originalFiber != null && (newFiber - originalFiber) >= 8.0) {
             return "Hinweis: Ballaststoffe nach Foto-Aufnahme stark erhöht (+${OptimalCheckEngine.formatVal(newFiber - originalFiber)} g). Bitte nur echte Zutaten eintragen."
+        }
+        if (isFromPhoto && originalCalories != null && newCalories != null &&
+            originalCalories >= 250.0 && newCalories <= originalCalories * 0.40
+        ) {
+            return "Hinweis: Kalorien nach Foto-Aufnahme stark verringert (${originalCalories.roundToInt()} → ${newCalories.roundToInt()} kcal). Bitte echte Portionsgrößen beibehalten."
         }
         return null
     }
@@ -151,7 +180,8 @@ object PlausibilityChecker {
     }
 
     /**
-     * Prüft alle Zutaten eines Entwurfs auf extreme Portionsgrößen und doppelte Zutaten.
+     * Prüft alle Zutaten eines Entwurfs auf extreme Portionsgrößen, doppelte Zutaten
+     * sowie aufgeteilte „Trick“-Mengen (z. B. mehrere Samen/Kleien oder Öle summiert).
      */
     fun checkDraftIngredients(ingredients: List<DraftIngredient>): List<String> {
         val warnings = mutableListOf<String>()
@@ -161,7 +191,37 @@ object PlausibilityChecker {
             warnings.addAll(checkIngredientPortion(ing.name, ing.grams, ing.per100g))
         }
 
-        // 2. Doppelte Zutaten innerhalb derselben Mahlzeit erkennen
+        // 2. Summen-Schutz gegen Aufteilen in mehrere Zutaten (z. B. 40 g Leinsamen + 50 g Chia)
+        val seedBranItems = ingredients.filter { ing ->
+            val l = ing.name.lowercase()
+            l.contains("leinsamen") || l.contains("chia") || l.contains("flohsamen") || l.contains("kleie")
+        }
+        val totalSeedBranGrams = seedBranItems.sumOf { it.grams }
+        if (totalSeedBranGrams > 80.0 && seedBranItems.size > 1) {
+            warnings.add(
+                "Unplausible Gesamtmenge: ${totalSeedBranGrams.roundToInt()} g Samen/Kleie in einer Mahlzeit kombiniert (über 80 g). Bitte Mengen prüfen."
+            )
+        }
+
+        val pureFatItems = ingredients.filter { ing ->
+            val l = ing.name.lowercase()
+            ing.per100g.fat >= 75.0 || l.contains("öl") || l.contains("butter") || l.contains("margarine")
+        }
+        val totalPureFatGrams = pureFatItems.sumOf { it.grams }
+        if (totalPureFatGrams > 100.0 && pureFatItems.size > 1) {
+            warnings.add(
+                "Unplausible Gesamtmenge: ${totalPureFatGrams.roundToInt()} g Öl/Fett in einer Mahlzeit kombiniert (über 100 g)."
+            )
+        }
+
+        val totalMealFiber = ingredients.sumOf { it.totalNutrients.fiber }
+        if (totalMealFiber > 45.0) {
+            warnings.add(
+                "Ungewöhnlich hohe Ballaststoffe in einer einzelnen Mahlzeit (${OptimalCheckEngine.formatVal(totalMealFiber)} g). Bitte prüfe alle Gramm-Angaben."
+            )
+        }
+
+        // 3. Doppelte Zutaten innerhalb derselben Mahlzeit erkennen
         val countsByName = ingredients.groupingBy { it.name.trim().lowercase() }.eachCount()
         countsByName.filter { it.value > 1 }.forEach { (lowerName, count) ->
             val display = ingredients.first { it.name.trim().lowercase() == lowerName }.name

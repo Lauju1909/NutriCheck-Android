@@ -19,11 +19,13 @@ import com.nutricheck.app.domain.FoodLabelMapper
 import com.nutricheck.app.domain.GeminiExtrasParser
 import com.nutricheck.app.domain.GeminiPhotoParser
 import com.nutricheck.app.domain.NutritionLabelScanResult
+import com.nutricheck.app.domain.OptimalCheckEngine
 import com.nutricheck.app.domain.ParsedMealInput
 import com.nutricheck.app.domain.SmartPhotoClarifier
 import com.nutricheck.app.domain.SmartPhotoPlan
 import com.nutricheck.app.domain.StructuredGeminiPhotoResult
 import com.nutricheck.app.model.DailyTargets
+import com.nutricheck.app.model.MealType
 import com.nutricheck.app.model.NutrientProfile
 import com.nutricheck.app.model.OptimalReport
 import kotlinx.coroutines.Dispatchers
@@ -563,6 +565,49 @@ class PhotoFoodAnalyzer(
             } else {
                 append("Bei deinen heute gegessenen Zutaten gibt es keinen offensichtlich besseren Tausch – gute Auswahl! ")
                 report.tips.firstOrNull()?.let { append(it) }
+            }
+        }
+        offlineText to null
+    }
+
+    suspend fun generateHonestMealEvaluation(
+        mealType: MealType,
+        meals: List<MealWithIngredients>,
+        targets: DailyTargets,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean,
+        apiKey: String,
+        dietaryPreferences: String = ""
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
+        val offlineEval = OptimalCheckEngine.evaluateMeal(mealType, meals, targets, simpleLanguage)
+        if (meals.isEmpty()) {
+            return@withContext offlineEval.spokenSummary to null
+        }
+        val effectiveCatalog = if (catalog.isNotEmpty()) catalog else FoodCatalogSeed.items
+        val verifiedSwaps = GeminiExtrasParser.findVerifiedBetterSwaps(meals, effectiveCatalog)
+        val trimmed = apiKey.trim()
+        if (trimmed.isNotBlank()) {
+            val prompt = GeminiExtrasParser.buildMealEvaluationPrompt(
+                mealType = mealType,
+                meals = meals,
+                targets = targets,
+                offlineEval = offlineEval,
+                verifiedSwaps = verifiedSwaps,
+                simpleLanguage = simpleLanguage,
+                dietaryPreferences = dietaryPreferences
+            )
+            val (model, text, _) = callGeminiText(prompt, trimmed, expectJson = false, enableWebSearch = true)
+            if (!text.isNullOrBlank()) {
+                return@withContext text.replace("**", "").trim() to model
+            }
+        }
+        val offlineText = buildString {
+            append(offlineEval.spokenSummary)
+            if (verifiedSwaps.isNotEmpty()) {
+                append(" Geprüfter Tausch: ")
+                append(verifiedSwaps.take(1).joinToString(" ") {
+                    "Statt ${it.eatenName} bringt ${it.betterName} bessere Werte (${it.proof})."
+                })
             }
         }
         offlineText to null

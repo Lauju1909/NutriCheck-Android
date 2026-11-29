@@ -192,6 +192,18 @@ object FoodLabelMapper {
         "superfood", "whole food", "plant", "flower", "room", "indoor", "napkin"
     )
 
+    private fun matchesEnglishKeyword(labelLower: String, keyword: String): Boolean {
+        val escaped = Regex.escape(keyword)
+        // Match whole word/phrase, allowing standard English plural forms (s, es, or y -> ies)
+        val pattern = if (keyword.endsWith("y") && keyword.length >= 3) {
+            val stem = Regex.escape(keyword.dropLast(1))
+            "(?<![a-z])(?:$escaped|${stem}ies)(?![a-z])"
+        } else {
+            "(?<![a-z])$escaped(?:e?s)?(?![a-z])"
+        }
+        return Regex(pattern).containsMatchIn(labelLower)
+    }
+
     fun mapLabels(rawLabels: List<String>, catalog: List<FoodCatalogEntity>): MappedPhotoHints {
         val cleaned = rawLabels
             .map { it.trim() }
@@ -205,7 +217,7 @@ object FoodLabelMapper {
             val lower = raw.lowercase()
             var matchedAny = false
             for (rule in rules) {
-                if (lower.contains(rule.englishKeyword)) {
+                if (matchesEnglishKeyword(lower, rule.englishKeyword)) {
                     matchedAny = true
                     if (rule.germanLabel !in germanLabels) {
                         germanLabels.add(rule.germanLabel)
@@ -221,7 +233,7 @@ object FoodLabelMapper {
             if (!matchedAny && lower !in ignoredGenericLabels) {
                 // Direkt gegen Templates matchen
                 DishQuestionTemplates.allTemplates.forEach { tpl ->
-                    if (tpl.mlKeywords.any { lower.contains(it) }) {
+                    if (tpl.mlKeywords.any { matchesEnglishKeyword(lower, it) }) {
                         templateScore[tpl.id] = (templateScore[tpl.id] ?: 0) + 2
                     }
                 }
