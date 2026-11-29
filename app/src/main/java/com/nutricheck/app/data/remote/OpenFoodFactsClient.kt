@@ -487,6 +487,70 @@ class PhotoFoodAnalyzer(
         }
     }
 
+    suspend fun refineVoiceAudioWithAi(
+        audioFile: File,
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        apiKey: String,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean
+    ): Triple<ParsedMealInput?, String?, String?> = withContext(Dispatchers.IO) {
+        try {
+            val trimmed = apiKey.trim()
+            if (trimmed.isBlank()) {
+                return@withContext Triple(
+                    null,
+                    null,
+                    "Für die Sprach-Korrektur per Aufnahme bitte zuerst im Profil deinen kostenlosen KI-API-Key eintragen."
+                )
+            }
+            val prompt = GeminiExtrasParser.buildVoiceAudioRefinementPrompt(
+                previousTitle = previousTitle,
+                previousIngredientsSummary = previousIngredientsSummary,
+                simpleLanguage = simpleLanguage
+            )
+            val (model, text, err) = runGeminiWithAudio(audioFile, trimmed, prompt)
+            if (text != null) {
+                val parsed = GeminiExtrasParser.parseVoiceMealResponse(text, previousTitle, catalog, simpleLanguage)
+                if (parsed != null) return@withContext Triple(parsed, model, null)
+                return@withContext Triple(null, model, "Die Sprach-Korrektur konnte nicht sicher verstanden werden – bitte kurz wiederholen.")
+            }
+            Triple(null, null, err ?: "KI war gerade nicht erreichbar.")
+        } finally {
+            runCatching { audioFile.delete() }
+        }
+    }
+
+    suspend fun refineVoiceTextWithAi(
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        correctionText: String,
+        apiKey: String,
+        catalog: List<FoodCatalogEntity>,
+        simpleLanguage: Boolean
+    ): Triple<ParsedMealInput?, String?, String?> = withContext(Dispatchers.IO) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Triple(
+                null,
+                null,
+                "Für die automatische KI-Korrektur bitte zuerst im Profil deinen kostenlosen KI-API-Key eintragen."
+            )
+        }
+        val prompt = GeminiExtrasParser.buildVoiceTextRefinementPrompt(
+            previousTitle = previousTitle,
+            previousIngredientsSummary = previousIngredientsSummary,
+            correctionText = correctionText,
+            simpleLanguage = simpleLanguage
+        )
+        val (model, text, err) = callGeminiText(prompt, trimmed, expectJson = true, enableWebSearch = true)
+        if (text != null) {
+            val parsed = GeminiExtrasParser.parseVoiceMealResponse(text, correctionText, catalog, simpleLanguage)
+            if (parsed != null) return@withContext Triple(parsed, model, null)
+        }
+        Triple(null, null, err ?: "KI-Korrektur war gerade nicht erreichbar.")
+    }
+
     suspend fun scanNutritionLabelPhoto(
         uri: Uri,
         localFilePath: String?,

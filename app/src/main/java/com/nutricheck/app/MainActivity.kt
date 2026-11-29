@@ -325,6 +325,12 @@ fun NutriCheckApp(
                         onParseVoiceAudio = { audioFile, cb ->
                             vm.parseVoiceAudioSmart(audioFile, profile.simpleLanguage, cb)
                         },
+                        onRefineVoiceAudio = { audioFile, prevTitle, prevSummary, cb ->
+                            vm.refineVoiceAudioSmart(audioFile, prevTitle, prevSummary, profile.simpleLanguage, cb)
+                        },
+                        onRefineVoiceText = { prevTitle, prevSummary, correction, cb ->
+                            vm.refineVoiceTextSmart(prevTitle, prevSummary, correction, profile.simpleLanguage, cb)
+                        },
                         onBack = {
                             speechHelper.stop()
                             navController.popBackStack()

@@ -299,48 +299,18 @@ object OptimalCheckEngine {
             else -> NutrientStatus.OPTIMAL to "Gut"
         }
 
-        val tip = when {
-            totals.fiber < fiberGoal * 0.65 -> if (simpleLanguage) {
-                "Tipp: Iss Vollkornbrot, Haferflocken, Beeren oder 1 EL Leinsamen dazu."
-            } else {
-                "Tipp: Ergänze Vollkorn, Haferflocken, Beeren, Linsen oder 1 EL Leinsamen für mehr Ballaststoffe."
-            }
-            sugarHigh -> if (simpleLanguage) {
-                "Tipp: Nimm lieber ungesüßten Joghurt oder frisches Obst statt süßer Sachen."
-            } else {
-                "Tipp: Reduziere Zucker z. B. mit ungesüßtem Naturjoghurt, frischem Obst oder Zartbitterschokolade."
-            }
-            saltHigh -> if (simpleLanguage) {
-                "Tipp: Weniger Salz, Fertigsoßen oder salzige Wurst nehmen. Lieber Kräuter nutzen."
-            } else {
-                "Tipp: Würze öfter mit frischen Kräutern und spare bei Fertigsoßen, Brühe oder salzigem Aufschnitt."
-            }
-            satFatHigh -> if (simpleLanguage) {
-                "Tipp: Lieber Rapsöl, Olivenöl oder Nüsse statt Butter, Sahne oder fetter Wurst."
-            } else {
-                "Tipp: Tausche Sahne, Butter oder fette Wurst öfter gegen Raps-/Olivenöl, Nüsse oder mageres Eiweiß."
-            }
-            totals.protein < proteinGoal * 0.65 -> if (simpleLanguage) {
-                "Tipp: Iss etwas Eiweiß dazu, z. B. Quark, Ei, Joghurt, Fisch oder Hülsenfrüchte."
-            } else {
-                "Tipp: Ergänze eine gute Eiweißquelle wie Skyr, Magerquark, Ei, Tofu, Fisch oder Hülsenfrüchte."
-            }
-            isMainMeal && totals.vitaminC < vitCGoal * 0.45 -> if (simpleLanguage) {
-                "Tipp: Eine Handvoll Paprika, Tomaten, Brokkoli oder Obst bringt Vitamin C."
-            } else {
-                "Tipp: Eine Portion Paprika, Brokkoli, Tomaten oder Obst liefert Vitamin C und verbessert die Eisenaufnahme."
-            }
-            lowMicros.isNotEmpty() -> if (simpleLanguage) {
-                "Tipp: Grünes Gemüse, Vollkorn, Nüsse oder Milchprodukte liefern wichtige Mineralstoffe."
-            } else {
-                "Tipp: Grünes Gemüse, Vollkorn, Nüsse oder Milchprodukte helfen bei ${lowMicros.joinToString(" und ")}."
-            }
-            else -> if (simpleLanguage) {
-                "Super ${mealType.label}! Gut gemischt – weiter so."
-            } else {
-                "Starkes ${mealType.label}! Ausgewogene Kombination – mach genau so weiter."
-            }
-        }
+        val tip = buildDishSpecificMealTip(
+            mealType = mealType,
+            meals = meals,
+            lowFiber = totals.fiber < fiberGoal * 0.65,
+            sugarHigh = sugarHigh,
+            saltHigh = saltHigh,
+            satFatHigh = satFatHigh,
+            lowProtein = totals.protein < proteinGoal * 0.65,
+            lowVitC = isMainMeal && totals.vitaminC < vitCGoal * 0.45,
+            lowMicros = lowMicros,
+            simpleLanguage = simpleLanguage
+        )
 
         val spokenSummary = buildString {
             append("${mealType.label}: $statusLabel. ")
@@ -366,6 +336,136 @@ object OptimalCheckEngine {
             tip = tip,
             spokenSummary = spokenSummary
         )
+    }
+
+    /**
+     * Erzeugt einen Tipp, der geschmacklich und praktisch GENAU zum gegessenen Gericht
+     * und zur Tageszeit (Frühstück, Mittagessen, Abendbrot, Zwischendurch) passt.
+     */
+    private fun buildDishSpecificMealTip(
+        mealType: MealType,
+        meals: List<MealWithIngredients>,
+        lowFiber: Boolean,
+        sugarHigh: Boolean,
+        saltHigh: Boolean,
+        satFatHigh: Boolean,
+        lowProtein: Boolean,
+        lowVitC: Boolean,
+        lowMicros: List<String>,
+        simpleLanguage: Boolean
+    ): String {
+        val allText = buildString {
+            meals.forEach { m ->
+                append(m.meal.title.lowercase()).append(' ')
+                m.ingredients.forEach { ing -> append(ing.name.lowercase()).append(' ') }
+            }
+        }
+        fun hasAny(vararg words: String): Boolean = words.any { allText.contains(it) }
+
+        val isSoup = hasAny("suppe", "brühe", "eintopf", "gulasch", "chili")
+        val isPasta = !isSoup && hasAny("nudel", "pasta", "spaghetti", "penne", "fusilli", "lasagne", "spätzle", "gnocchi")
+        val isPizzaOrWrap = hasAny("pizza", "flammkuchen", "wrap", "döner", "dürüm", "burger", "taco")
+        val isSweetBowl = hasAny("müsli", "hafer", "porridge", "joghurt", "quark", "skyr", "cornflakes", "smoothie", "kuchen", "schokolade")
+        val isBread = hasAny("brot", "brötchen", "toast", "brezel", "sandwich", "knäckebrot", "croissant")
+        val isSalad = hasAny("salat", "feldsalat", "rucola", "bowl")
+        val isWarmPlate = hasAny("reis", "kartoffel", "curry", "pfanne", "auflauf", "schnitzel", "steak", "hähnchen", "lachs", "fisch", "pommes", "wurst", "hack")
+
+        if (lowFiber) {
+            return when {
+                isPasta -> if (simpleLanguage) "Tipp zu den Nudeln: Nimm Vollkorn- oder Linsennudeln oder rühre Brokkoli, Erbsen oder Linsen in die Soße."
+                    else "Tipp zu deinem Nudelgericht: Vollkorn- oder Linsennudeln sowie Brokkoli, Erbsen oder Linsen in der Soße bringen deutlich mehr Ballaststoffe."
+                isSoup -> if (simpleLanguage) "Tipp zur Suppe: Vollkornnudeln, Linsen, Erbsen, Karotten oder eine Scheibe Vollkornbrot dazu geben mehr Ballaststoffe."
+                    else "Tipp zu deiner Suppe: Ergänze Linsen, Erbsen, Karotten, Vollkornnudeln oder eine Scheibe Vollkornbrot dazu."
+                isPizzaOrWrap -> if (simpleLanguage) "Tipp: Ein kleiner Beilagensalat, mehr Gemüse-Belag oder ein Vollkorn-Boden bzw. Vollkorn-Wrap bringt mehr Ballaststoffe."
+                    else "Tipp zu Pizza/Wrap: Ein frischer Beilagensalat, mehr Gemüse-Belag oder eine Vollkorn-Variante hebt die Ballaststoffe deutlich."
+                isWarmPlate -> if (simpleLanguage) "Tipp zum warmen Essen: Nimm Naturreis, Kartoffeln mit Schale oder extra Gemüse wie Brokkoli, Erbsen oder Salat dazu."
+                    else "Tipp zu diesem warmen Gericht: Naturreis, Kartoffeln mit Schale, Brokkoli, Bohnen oder ein Beilagensalat liefern passende Ballaststoffe."
+                isBread -> if (simpleLanguage) "Tipp zum Brot: Vollkornbrot oder Vollkornbrötchen mit Tomate, Gurke oder Paprika liefert viel mehr Ballaststoffe."
+                    else "Tipp zu deiner Brotzeit: Vollkornbrot oder Vollkornbrötchen plus Rohkost (Tomate, Gurke, Paprika) bringen deutlich mehr Ballaststoffe."
+                isSweetBowl -> if (simpleLanguage) "Tipp: Rühre Haferflocken, Beeren, Apfel oder 1 EL Leinsamen mit hinein."
+                    else "Tipp zu Müsli/Joghurt: Haferflocken, Beeren, Apfelstücke oder 1 EL Leinsamen passen perfekt für mehr Ballaststoffe."
+                isSalad -> if (simpleLanguage) "Tipp zum Salat: Kichererbsen, Kidneybohnen, Kerne oder eine Scheibe Vollkornbrot dazu machen ihn ballaststoffreicher."
+                    else "Tipp zu deinem Salat: Kichererbsen, Bohnen, Kürbiskerne oder eine Scheibe Vollkornbrot dazu erhöhen die Ballaststoffe."
+                else -> when (mealType) {
+                    MealType.BREAKFAST -> "Tipp fürs Frühstück: Vollkornbrot, Haferflocken, Beeren oder 1 EL Leinsamen bringen mehr Ballaststoffe."
+                    MealType.LUNCH -> "Tipp fürs Mittagessen: Vollkorn-Beilagen, Hülsenfrüchte, Brokkoli oder ein Beilagensalat erhöhen die Ballaststoffe."
+                    MealType.DINNER -> "Tipp fürs Abendbrot: Vollkornbrot mit Rohkost oder eine Gemüse-Beilage liefern mehr Ballaststoffe."
+                    MealType.SNACK -> "Tipp für zwischendurch: Ein Apfel, Beeren, Karotten-Sticks oder eine Handvoll Nüsse liefern Ballaststoffe."
+                }
+            }
+        }
+
+        if (sugarHigh) {
+            return when {
+                isSweetBowl -> "Tipp: Nimm ungesüßten Naturjoghurt, Skyr oder Haferflocken mit frischem Obst statt gesüßter Sorten."
+                isBread -> "Tipp zum Brot: Tausche süßen Aufstrich öfter gegen Frischkäse, Quark mit Obstscheiben oder Erdnussmus ohne Zucker."
+                isPasta || isWarmPlate || isSoup -> "Tipp zu diesem Gericht: Fertige Soßen oder Ketchup enthalten oft viel Zucker – selbst gewürzte Tomatensoße spart deutlich Zucker."
+                else -> "Tipp für ${mealType.label}: Wähle öfter ungesüßte Varianten oder frisches Obst statt gezuckerter Produkte oder Getränke."
+            }
+        }
+
+        if (saltHigh) {
+            return when {
+                isSoup -> "Tipp zur Suppe: Fertige Brühe enthält oft viel Salz – frisches Suppengemüse und Kräuter sparen deutlich Salz."
+                isBread -> "Tipp zum Brot: Salami, salziger Aufschnitt oder Schmelzkäse bringen viel Salz – Frischkäse, Quark, Ei oder Hummus sind salzärmer."
+                isPizzaOrWrap -> "Tipp: Weniger salzige Wurst oder extra Käse, dafür mehr frisches Gemüse oder Salat senkt den Salzgehalt."
+                isPasta || isWarmPlate -> "Tipp zum warmen Gericht: Spare bei Fertigsoßen, Sojasoße oder extra Salz und würze lieber mit Kräutern, Knoblauch oder Pfeffer."
+                else -> "Tipp für ${mealType.label}: Würze öfter mit frischen Kräutern statt mit viel Salz oder Fertigprodukten."
+            }
+        }
+
+        if (satFatHigh) {
+            return when {
+                isPasta -> "Tipp zu den Nudeln: Tomatensoße oder eine leichtere Soße statt Sahnesoße und etwas weniger Käse sparen viel gesättigtes Fett."
+                isWarmPlate -> "Tipp zum warmen Gericht: Mit Raps- oder Olivenöl statt viel Butter/Sahne braten und öfter mageres Fleisch, Fisch oder Tofu wählen."
+                isBread -> "Tipp zum Brot: Tausche Butter, Salami oder fetten Käse öfter gegen Frischkäse, Hummus, Avocado oder mageren Schinken."
+                isPizzaOrWrap -> "Tipp: Mehr Gemüse-Belag und etwas weniger Käse oder Salami spart deutlich gesättigte Fette."
+                isSweetBowl -> "Tipp: Nimm fettarmen Naturjoghurt, Skyr oder Magerquark statt Sahne-Joghurt oder Gebäck."
+                else -> "Tipp für ${mealType.label}: Nutze öfter Raps- oder Olivenöl und mageres Eiweiß statt Butter, Sahne oder fetter Wurst."
+            }
+        }
+
+        if (lowProtein) {
+            return when {
+                isPasta -> "Tipp zum Nudelgericht: Linsen oder Bohnen in der Soße, Hähnchen, Tofu, Thunfisch oder etwas Parmesan liefern passendes Eiweiß."
+                isSoup -> "Tipp zur Suppe: Linsen, Erbsen, Hähnchen, Tofu oder ein gekochtes Ei passen super als Eiweiß-Einlage."
+                isWarmPlate -> "Tipp zum warmen Gericht: Ergänze Hähnchen, Fisch, Tofu, Ei oder Hülsenfrüchte (Linsen, Kichererbsen) als Eiweißquelle."
+                isBread -> "Tipp zum Brot: Magerquark, Kräuterquark, Frischkäse, Ei, Hummus oder magerer Kochschinken liefern gut Eiweiß."
+                isSweetBowl -> "Tipp zu Müsli/Joghurt: Mische Skyr, Magerquark, Naturjoghurt oder Nüsse unter für mehr Eiweiß."
+                isSalad -> "Tipp zum Salat: Kichererbsen, Ei, Feta, Thunfisch, Hähnchen oder Tofu machen den Salat zu einer vollwertigen Mahlzeit."
+                else -> when (mealType) {
+                    MealType.BREAKFAST -> "Tipp fürs Frühstück: Skyr, Magerquark, Naturjoghurt, Ei oder Frischkäse liefern gutes Eiweiß."
+                    MealType.LUNCH -> "Tipp fürs Mittagessen: Ergänze Hülsenfrüchte, Fisch, Hähnchen, Tofu oder Ei für mehr Eiweiß."
+                    MealType.DINNER -> "Tipp fürs Abendbrot: Quark, Hüttenkäse, Ei, Hummus, Fisch oder magerer Schinken bringen Eiweiß."
+                    MealType.SNACK -> "Tipp für zwischendurch: Ein Becher Skyr, Magerquark oder eine Handvoll Nüsse liefern Eiweiß."
+                }
+            }
+        }
+
+        if (lowVitC) {
+            return when {
+                isSweetBowl -> "Tipp zu Müsli/Joghurt: Frische Beeren, Kiwi oder Orange bringen viel Vitamin C."
+                isBread -> "Tipp zum Brot: Ein paar Scheiben Paprika, Tomate oder Gurke dazu liefern frisches Vitamin C."
+                isPasta || isSoup || isWarmPlate || isPizzaOrWrap -> "Tipp zu diesem Gericht: Eine Portion Brokkoli, Paprika, Tomaten oder ein kleiner Beilagensalat bringt Vitamin C."
+                else -> "Tipp für ${mealType.label}: Eine Handvoll Paprika, Brokkoli, Tomaten oder frisches Obst liefert Vitamin C."
+            }
+        }
+
+        if (lowMicros.isNotEmpty()) {
+            val microsText = lowMicros.joinToString(" und ")
+            return when {
+                isSweetBowl -> "Tipp zu Müsli/Joghurt: Nüsse, Samen, Haferflocken oder Milchprodukte helfen bei $microsText."
+                isPasta || isWarmPlate || isSoup -> "Tipp zu diesem Gericht: Grünes Gemüse (Spinat, Brokkoli), Hülsenfrüchte oder Vollkorn helfen bei $microsText."
+                isBread -> "Tipp zum Brot: Vollkornbrot, Käse/Quark und frisches Gemüse helfen bei $microsText."
+                else -> "Tipp für ${mealType.label}: Grünes Gemüse, Vollkorn, Nüsse oder Milchprodukte helfen bei $microsText."
+            }
+        }
+
+        return if (simpleLanguage) {
+            "Super ${mealType.label}! Passt gut zusammen – weiter so."
+        } else {
+            "Starkes ${mealType.label}! Ausgewogene Kombination – mach genau so weiter."
+        }
     }
 
     /**

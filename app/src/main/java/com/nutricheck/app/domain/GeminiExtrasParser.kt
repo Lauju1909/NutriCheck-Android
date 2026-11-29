@@ -110,6 +110,47 @@ Regeln:
 - ${if (simpleLanguage) "Formuliere sehr kurz und in einfacher Sprache." else "Formuliere klar und freundlich auf Deutsch."}
 """.trimIndent()
 
+    fun buildVoiceAudioRefinementPrompt(
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        simpleLanguage: Boolean
+    ): String = """
+Du bist der Sprach-Assistent einer barrierefreien deutschen Ernährungs-App.
+Der Nutzer korrigiert oder ergänzt seine bereits erkannte Mahlzeit per Sprachaufnahme.
+
+BISHER ERKANNTE MAHLZEIT:
+- Titel: $previousTitle
+- Bisherige Zutaten: $previousIngredientsSummary
+
+AUFGABE:
+Höre dir die neue deutsche Sprachaufnahme sorgfältig an und wende ALLE Korrekturen, Ergänzungen oder Streichungen des Nutzers auf die bisherige Mahlzeit an (z. B. Menge ändern, Zutat tauschen, Zutat entfernen, neue Zutat hinzufügen, Tageszeit ändern, selber gemacht vs. gekauft).
+Gib die VOLLSTÄNDIGE aktualisierte Mahlzeit zurück (alle unveränderten Zutaten behalten!).
+Antworte AUSSCHLIESSLICH mit gültigem JSON im selben Format wie bei der Erst-Erkennung:
+${buildVoiceAudioMealPrompt(simpleLanguage)}
+""".trimIndent()
+
+    fun buildVoiceTextRefinementPrompt(
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        correctionText: String,
+        simpleLanguage: Boolean
+    ): String = """
+Du bist der Sprach-Assistent einer barrierefreien deutschen Ernährungs-App.
+Der Nutzer korrigiert oder ergänzt seine bereits erkannte Mahlzeit.
+
+BISHER ERKANNTE MAHLZEIT:
+- Titel: $previousTitle
+- Bisherige Zutaten: $previousIngredientsSummary
+
+KORREKTUR DES NUTZERS:
+"$correctionText"
+
+AUFGABE:
+Wende ALLE Korrekturen, Ergänzungen oder Streichungen des Nutzers auf die bisherige Mahlzeit an und gib die VOLLSTÄNDIGE aktualisierte Mahlzeit zurück (alle unveränderten Zutaten behalten!).
+Antworte AUSSCHLIESSLICH mit gültigem JSON im selben Format wie bei der Erst-Erkennung:
+${buildVoiceAudioMealPrompt(simpleLanguage)}
+""".trimIndent()
+
     const val NUTRITION_LABEL_PROMPT: String = """
 Lies die Nährwerttabelle auf dieser Verpackung sorgfältig auf Deutsch ab (Werte pro 100 g oder 100 ml).
 Antworte AUSSCHLIESSLICH mit gültigem JSON (ohne Markdown):
@@ -302,7 +343,7 @@ $swapsBlock
 
 AUFGABE & STRENGE REGELN:
 1. Erkläre kurz und ehrlich: Was war bei diesem ${mealType.label} gut? Was war zu wenig oder fehlt (z. B. Ballaststoffe, Eiweiß, Gemüse/Vitamine) oder zu hoch (Zucker, Salz, gesättigte Fette)?
-2. Gib 1 bis 2 konkrete, alltagstaugliche Tipps genau für dieses ${mealType.label}.
+2. SEHR WICHTIG – TIPPS MÜSSEN ZUM KONKRETEN ESSEN PASSEN: Gib 1 bis 2 konkrete, alltagstaugliche Tipps, die geschmacklich und praktisch GENAU zu den oben gegessenen Speisen und zu ${mealType.label} passen! Schlage NIEMALS unpassende Lebensmittel vor (z. B. KEINE Haferflocken oder Beeren zu warmem Mittagessen wie Nudeln/Suppe/Reis, KEINEN Fisch oder Linsen zu süßem Müsli/Joghurt).
 3. Erfinde NICHTS und kritisiere niemals Zutaten, die bereits gut/mager/ballaststoffreich sind.
 4. ${if (simpleLanguage) "Schreibe in sehr einfacher, klarer Sprache, maximal 4 kurze Sätze, ohne Sternchen oder Emojis, gut vorlesbar." else "Schreibe klar, freundlich und gut vorlesbar auf Deutsch (maximal 5 kurze Sätze, keine Markdown-Sternchen)."}
 """.trimIndent()

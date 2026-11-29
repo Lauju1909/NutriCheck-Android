@@ -805,6 +805,50 @@ class NutriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refineVoiceAudioSmart(
+        audioFile: java.io.File,
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        simpleLanguage: Boolean,
+        onResult: (com.nutricheck.app.domain.ParsedMealInput?, String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val currentCatalog = catalog.value
+            val (parsed, modelName, err) = photoAnalyzer.refineVoiceAudioWithAi(
+                audioFile = audioFile,
+                previousTitle = previousTitle,
+                previousIngredientsSummary = previousIngredientsSummary,
+                apiKey = freshKey,
+                catalog = currentCatalog,
+                simpleLanguage = simpleLanguage
+            )
+            onResult(parsed, modelName, err)
+        }
+    }
+
+    fun refineVoiceTextSmart(
+        previousTitle: String,
+        previousIngredientsSummary: String,
+        correctionText: String,
+        simpleLanguage: Boolean,
+        onResult: (com.nutricheck.app.domain.ParsedMealInput?, String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val freshKey = repository.getProfileOnce().geminiApiKey
+            val currentCatalog = catalog.value
+            val (parsed, modelName, err) = photoAnalyzer.refineVoiceTextWithAi(
+                previousTitle = previousTitle,
+                previousIngredientsSummary = previousIngredientsSummary,
+                correctionText = correctionText,
+                apiKey = freshKey,
+                catalog = currentCatalog,
+                simpleLanguage = simpleLanguage
+            )
+            onResult(parsed, modelName, err)
+        }
+    }
+
     fun scanNutritionLabel(
         uri: Uri,
         localFilePath: String?,

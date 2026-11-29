@@ -225,6 +225,8 @@ class OptimalCoachAndTrendsTest {
             assertTrue("Gesättigte Fette zu hoch (simple=$simple): ${eval.tooHigh}", eval.tooHigh.any { it.contains("Gesättigte Fette") })
             assertTrue(eval.spokenSummary.contains("Mittagessen"))
             assertTrue(eval.tip.isNotBlank())
+            assertTrue("Nudel-Tipp muss zum Nudelgericht passen: ${eval.tip}", eval.tip.contains("Nudel", ignoreCase = true) || eval.tip.contains("Brokkoli", ignoreCase = true))
+            assertTrue("Kein Haferflocken-Tipp zu Mittagessen-Nudeln: ${eval.tip}", !eval.tip.contains("Haferflocken", ignoreCase = true))
         }
 
         // 3. Zucker- & salzreicher Snack

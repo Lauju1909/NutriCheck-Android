@@ -25,13 +25,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -106,6 +106,8 @@ fun VoiceMealInputScreen(
     onStopSpeaking: () -> Unit,
     onParseSmart: (String, (ParsedMealInput, String?) -> Unit) -> Unit,
     onParseVoiceAudio: (File, (ParsedMealInput?, String?, String?) -> Unit) -> Unit,
+    onRefineVoiceAudio: (File, String, String, (ParsedMealInput?, String?, String?) -> Unit) -> Unit,
+    onRefineVoiceText: (String, String, String, (ParsedMealInput?, String?, String?) -> Unit) -> Unit,
     onBack: () -> Unit,
     onSaveDirectly: (String, MealType, List<DraftIngredient>) -> Unit,
     onOpenInEditor: (String, MealType, List<DraftIngredient>) -> Unit,
@@ -117,6 +119,9 @@ fun VoiceMealInputScreen(
 
     val audioRecorder = remember(context) { VoiceAudioRecorder(context) }
     var isRecording by remember { mutableStateOf(false) }
+    var isRecordingCorrection by remember { mutableStateOf(false) }
+    var pendingCorrectionRecord by remember { mutableStateOf(false) }
+    var correctionText by remember { mutableStateOf("") }
     var recordingSeconds by remember { mutableIntStateOf(0) }
 
     DisposableEffect(audioRecorder) {
@@ -125,10 +130,10 @@ fun VoiceMealInputScreen(
         }
     }
 
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
+    LaunchedEffect(isRecording, isRecordingCorrection) {
+        if (isRecording || isRecordingCorrection) {
             recordingSeconds = 0
-            while (isRecording) {
+            while (isRecording || isRecordingCorrection) {
                 delay(1000L)
                 recordingSeconds += 1
             }
@@ -145,15 +150,22 @@ fun VoiceMealInputScreen(
     var isAnalyzingVoice by remember { mutableStateOf(false) }
     var voiceEngineNote by remember { mutableStateOf<String?>(null) }
 
-    fun startAudioRecording() {
+    fun startAudioRecording(forCorrection: Boolean = false) {
         onStopSpeaking()
         voiceError = null
         audioRecorder.start()
             .onSuccess {
-                isRecording = true
+                if (forCorrection) {
+                    isRecordingCorrection = true
+                    isRecording = false
+                } else {
+                    isRecording = true
+                    isRecordingCorrection = false
+                }
             }
             .onFailure {
                 isRecording = false
+                isRecordingCorrection = false
                 voiceError = "Mikrofon-Aufnahme konnte nicht gestartet werden. Bitte prüfe die Mikrofon-Berechtigung."
             }
     }
@@ -161,8 +173,10 @@ fun VoiceMealInputScreen(
     val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val forCorrection = pendingCorrectionRecord
+        pendingCorrectionRecord = false
         if (granted) {
-            startAudioRecording()
+            startAudioRecording(forCorrection = forCorrection)
         } else {
             voiceError = "Für die Sprachaufnahme braucht NutriCheck die Mikrofon-Berechtigung."
         }
@@ -193,6 +207,38 @@ fun VoiceMealInputScreen(
             } else {
                 voiceError = err ?: "Die Sprachaufnahme konnte nicht ausgewertet werden."
             }
+        }
+    }
+
+    fun applyRefinedResult(result: ParsedMealInput?, usedModel: String?, err: String?) {
+        isAnalyzingVoice = false
+        if (result != null) {
+            parsed = result
+            if (result.rawText.isNotBlank()) {
+                preparationOrigin = CookingAccuracyHelper.detectPreparationOrigin(result.rawText)
+            }
+            voiceEngineNote = usedModel?.let { "Per Sprache angepasst ($it)" } ?: "Korrektur übernommen"
+            result.detectedMealType?.let { chosenMealType = it }
+            selectedIngredientNames = result.recognizedIngredients.map { it.name }.toSet()
+            questionAnswers.clear()
+            correctionText = ""
+            onSpeakText("Aktualisiert. ${result.spokenSummary}")
+        } else {
+            voiceError = err ?: "Die Korrektur konnte nicht angewendet werden."
+        }
+    }
+
+    fun stopAndSendCorrectionAudio(currentTitle: String, ingredientsSummary: String) {
+        isRecordingCorrection = false
+        val audioFile = audioRecorder.stopAndGetFile()
+        if (audioFile == null) {
+            voiceError = "Die Korrektur-Aufnahme war zu kurz – bitte kurz sprechen und dann auf Stoppen & korrigieren drücken."
+            return
+        }
+        voiceError = null
+        isAnalyzingVoice = true
+        onRefineVoiceAudio(audioFile, currentTitle, ingredientsSummary) { result, usedModel, err ->
+            applyRefinedResult(result, usedModel, err)
         }
     }
 
@@ -336,7 +382,7 @@ fun VoiceMealInputScreen(
                                         contentDescription = "Aufnahme stoppen und direkt an die KI senden"
                                     }
                             ) {
-                                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(24.dp))
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = "Stoppen & an KI senden",
@@ -754,6 +800,125 @@ fun VoiceMealInputScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Text(warn, style = MaterialTheme.typography.bodySmall)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Per Sprachaufnahme oder Text direkt korrigieren / ergänzen
+                item {
+                    val currentSummary = combinedIngredients.joinToString(", ") {
+                        "${it.name} (${it.grams.roundToInt()} g)"
+                    }.ifBlank { currentParsed.suggestedTitle }
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isRecordingCorrection) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (highContrast) 1f else 0.55f)
+                        ),
+                        border = cardBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Mit Sprache bearbeiten / korrigieren",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                text = "Passt etwas noch nicht? Sag einfach z. B. „Mach daraus Vollkornnudeln, nimm den Käse weg und tu noch einen Apfel dazu“.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (isRecordingCorrection) {
+                                val mins = recordingSeconds / 60
+                                val secs = recordingSeconds % 60
+                                val timeLabel = "%d:%02d".format(mins, secs)
+                                Text(
+                                    text = "● Korrektur-Aufnahme läuft ($timeLabel)…",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                )
+                                Button(
+                                    onClick = {
+                                        stopAndSendCorrectionAudio(currentParsed.suggestedTitle, currentSummary)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Stoppen & Korrektur senden", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        isRecordingCorrection = false
+                                        audioRecorder.cancel()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Korrektur-Aufnahme abbrechen")
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        val hasPerm = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasPerm) {
+                                            startAudioRecording(forCorrection = true)
+                                        } else {
+                                            pendingCorrectionRecord = true
+                                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    enabled = !isAnalyzingVoice && !isRecording,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 54.dp)
+                                ) {
+                                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Korrektur einsprechen (Aufnahme)", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedTextField(
+                                    value = correctionText,
+                                    onValueChange = { correctionText = it },
+                                    label = { Text("Oder Korrektur eintippen") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        if (correctionText.isNotBlank()) {
+                                            voiceError = null
+                                            isAnalyzingVoice = true
+                                            onRefineVoiceText(
+                                                currentParsed.suggestedTitle,
+                                                currentSummary,
+                                                correctionText.trim()
+                                            ) { result, usedModel, err ->
+                                                applyRefinedResult(result, usedModel, err)
+                                            }
+                                        }
+                                    },
+                                    enabled = correctionText.isNotBlank() && !isAnalyzingVoice && !isRecording,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("Text-Korrektur anwenden")
                                 }
                             }
                         }
