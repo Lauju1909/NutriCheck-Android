@@ -153,15 +153,35 @@ object CookingAccuracyHelper {
     fun householdMeasuresFor(ingredientName: String): List<HouseholdMeasure> {
         val lower = ingredientName.lowercase()
         return when {
-            lower.contains("öl") || lower.contains("butter") || lower.contains("margarine") || lower.contains("honig") || lower.contains("marmelade") -> listOf(
+            lower.contains("öl") || lower.contains("butter") || lower.contains("margarine") -> listOf(
                 HouseholdMeasure("1 TL (5 g)", 5.0),
-                HouseholdMeasure("1 EL (15 g)", 15.0),
-                HouseholdMeasure("2 EL (30 g)", 30.0)
+                HouseholdMeasure("1 EL (10 g)", 10.0),
+                HouseholdMeasure("2 EL (20 g)", 20.0)
             )
-            lower.contains("brot") || lower.contains("toast") || lower.contains("käse") || lower.contains("schinken") || lower.contains("salami") -> listOf(
-                HouseholdMeasure("1 Scheibe (35 g)", 35.0),
-                HouseholdMeasure("1 große Sch. (50 g)", 50.0),
-                HouseholdMeasure("2 Scheiben (100 g)", 100.0)
+            lower.contains("honig") || lower.contains("marmelade") || lower.contains("konfitüre") || lower.contains("nuss-nougat") || lower.contains("mus") -> listOf(
+                HouseholdMeasure("1 TL (7 g)", 7.0),
+                HouseholdMeasure("1 EL (20 g)", 20.0),
+                HouseholdMeasure("2 EL (40 g)", 40.0)
+            )
+            lower.contains("salami") || lower.contains("schinken") || lower.contains("aufschnitt") || lower.contains("wurst") -> listOf(
+                HouseholdMeasure("1 Scheibe (15 g)", 15.0),
+                HouseholdMeasure("2 Scheiben (30 g)", 30.0),
+                HouseholdMeasure("4 Scheiben (60 g)", 60.0)
+            )
+            lower.contains("käse") || lower.contains("gouda") || lower.contains("emmentaler") || lower.contains("mozzarella") || lower.contains("feta") || lower.contains("camembert") -> listOf(
+                HouseholdMeasure("1 Scheibe (25 g)", 25.0),
+                HouseholdMeasure("2 Scheiben (50 g)", 50.0),
+                HouseholdMeasure("Portion (75 g)", 75.0)
+            )
+            lower.contains("brot") || lower.contains("toast") -> listOf(
+                HouseholdMeasure("1 Scheibe (40 g)", 40.0),
+                HouseholdMeasure("1 große Sch. (55 g)", 55.0),
+                HouseholdMeasure("2 Scheiben (90 g)", 90.0)
+            )
+            lower.contains("hühnerei") || lower == "ei" -> listOf(
+                HouseholdMeasure("1 Ei (60 g)", 60.0),
+                HouseholdMeasure("2 Eier (120 g)", 120.0),
+                HouseholdMeasure("3 Eier (180 g)", 180.0)
             )
             lower.contains("brühe") || lower.contains("milch") || lower.contains("drink") || lower.contains("saft") || lower.contains("kaffee") || lower.contains("tee") -> listOf(
                 HouseholdMeasure("1 Tasse (150 ml)", 150.0),

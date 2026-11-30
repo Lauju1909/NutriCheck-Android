@@ -23,6 +23,61 @@ data class PlausibilityResult(
  */
 object PlausibilityChecker {
 
+    /**
+     * Prüft und korrigiert Kalorien pro 100 g anhand der Atwater-Formel (4*P + 4*C + 9*F + 2*Fib):
+     * - Erkennt versehentliche kJ-Angaben im kcal-Feld (z. B. 1520 statt 363 kcal) und rechnet / 4,184 um.
+     * - Erhält echte 0-kcal-Getränke (Wasser, schwarzer Kaffee, Tee) bei 0 g Makros.
+     * - Korrigiert fehlende (0 kcal trotz Makros) oder extrem unplausible KI-/Crowdsourcing-Werte.
+     */
+    fun sanitizePer100gCalories(
+        rawKcal: Double,
+        protein: Double,
+        carbs: Double,
+        fat: Double,
+        fiber: Double = 0.0
+    ): Double {
+        val safeP = protein.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: 0.0
+        val safeC = carbs.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: 0.0
+        val safeF = fat.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: 0.0
+        val safeFib = fiber.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(60.0) ?: 0.0
+        val atwater = ((safeP * 4.0) + (safeC * 4.0) + (safeF * 9.0) + (safeFib * 2.0)).coerceIn(0.0, 900.0)
+
+        val cleanRaw = rawKcal.takeIf { it.isFinite() && it >= 0.0 } ?: Double.NaN
+        if (cleanRaw.isNaN()) return atwater
+
+        // Fall 1: Echte 0-kcal-Getränke (Wasser, Tee, schwarzer Kaffee, Zero-Getränke)
+        if (atwater < 2.0 && cleanRaw <= 15.0) {
+            return cleanRaw.coerceAtLeast(0.0)
+        }
+
+        // Fall 2: Versehentlich kJ statt kcal eingetragen (z. B. > 920 oder ca. 4,184x Atwater)
+        val asKcalFromKj = cleanRaw / 4.184
+        if (cleanRaw > 920.0) {
+            return if (atwater > 15.0 && abs(asKcalFromKj - atwater) <= maxOf(45.0, atwater * 0.30)) {
+                asKcalFromKj.coerceIn(0.0, 900.0)
+            } else if (atwater > 15.0) {
+                atwater
+            } else {
+                asKcalFromKj.coerceIn(0.0, 900.0)
+            }
+        }
+        if (atwater >= 40.0 && cleanRaw >= 180.0 && abs(asKcalFromKj - atwater) <= maxOf(25.0, atwater * 0.15) &&
+            abs(cleanRaw - atwater) > atwater * 1.5
+        ) {
+            return asKcalFromKj.coerceIn(0.0, 900.0)
+        }
+
+        // Fall 3: Makros vorhanden, aber kcal = 0 oder extrem unplausibel (z. B. Portions-kcal in per100g)
+        if (atwater >= 20.0) {
+            val diff = abs(cleanRaw - atwater)
+            if (cleanRaw <= 1.0 || diff > maxOf(80.0, atwater * 0.50)) {
+                return atwater
+            }
+        }
+
+        return cleanRaw.coerceIn(0.0, 900.0)
+    }
+
     fun validateCustomFoodPer100g(profile: NutrientProfile): PlausibilityResult {
         val errors = mutableListOf<String>()
         val warnings = mutableListOf<String>()

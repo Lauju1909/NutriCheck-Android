@@ -106,18 +106,30 @@ class OpenFoodFactsClient {
             rawName
         }
         val n = p.optJSONObject("nutriments") ?: return null
-        val kcal = n.optDouble("energy-kcal_100g", Double.NaN).takeIf { !it.isNaN() }
-            ?: (n.optDouble("energy_100g", 0.0).takeIf { !it.isNaN() }?.div(4.184) ?: 0.0)
-        val protein = n.optDouble("proteins_100g", 0.0).safeNonNegative()
-        val carbs = n.optDouble("carbohydrates_100g", 0.0).safeNonNegative()
-        val fat = n.optDouble("fat_100g", 0.0).safeNonNegative()
-        val satFat = n.optDouble("saturated-fat_100g", 0.0).safeNonNegative()
+        val rawKcal = n.optDouble("energy-kcal_100g", Double.NaN).takeIf { !it.isNaN() }
+            ?: (n.optDouble("energy_100g", Double.NaN).takeIf { !it.isNaN() }?.div(4.184) ?: Double.NaN)
+        val protein = n.optDouble("proteins_100g", 0.0).safeNonNegative().coerceAtMost(100.0)
+        val carbs = n.optDouble("carbohydrates_100g", 0.0).safeNonNegative().coerceAtMost(100.0)
+        val fat = n.optDouble("fat_100g", 0.0).safeNonNegative().coerceAtMost(100.0)
+        val satFat = n.optDouble("saturated-fat_100g", 0.0).safeNonNegative().coerceAtMost(fat)
 
         val hasFiberField = (n.has("fiber_100g") && !n.isNull("fiber_100g") && !n.optDouble("fiber_100g", Double.NaN).isNaN())
-        val fiber = if (hasFiberField) n.optDouble("fiber_100g", 0.0).safeNonNegative() else 0.0
+        val fiber = if (hasFiberField) n.optDouble("fiber_100g", 0.0).safeNonNegative().coerceAtMost(60.0) else 0.0
+        val kcal = com.nutricheck.app.domain.PlausibilityChecker.sanitizePer100gCalories(
+            rawKcal = rawKcal,
+            protein = protein,
+            carbs = carbs,
+            fat = fat,
+            fiber = fiber
+        )
 
-        val sugar = n.optDouble("sugars_100g", 0.0).safeNonNegative()
-        val salt = n.optDouble("salt_100g", 0.0).safeNonNegative()
+        val sugar = n.optDouble("sugars_100g", 0.0).safeNonNegative().coerceAtMost(carbs)
+        val saltRaw = n.optDouble("salt_100g", Double.NaN)
+        val salt = if (!saltRaw.isNaN()) {
+            saltRaw.safeNonNegative().coerceAtMost(100.0)
+        } else {
+            (n.optDouble("sodium_100g", 0.0).safeNonNegative() * 2.5).coerceAtMost(100.0)
+        }
         val vitC = (n.optDouble("vitamin-c_100g", 0.0).safeNonNegative() * 1000.0) // g -> mg
         val vitD = (n.optDouble("vitamin-d_100g", 0.0).safeNonNegative() * 1_000_000.0) // g -> µg
         val vitB12 = (n.optDouble("vitamin-b12_100g", 0.0).safeNonNegative() * 1_000_000.0) // g -> µg

@@ -184,16 +184,105 @@ $STRUCTURED_PROMPT
         }.getOrNull()
     }
 
+    private val germanSynonyms: Map<String, String> = mapOf(
+        "spaghetti" to "Weizennudeln (gekocht)",
+        "penne" to "Weizennudeln (gekocht)",
+        "fusilli" to "Weizennudeln (gekocht)",
+        "tagliatelle" to "Weizennudeln (gekocht)",
+        "makkaroni" to "Weizennudeln (gekocht)",
+        "rigatoni" to "Weizennudeln (gekocht)",
+        "pasta" to "Weizennudeln (gekocht)",
+        "nudeln" to "Weizennudeln (gekocht)",
+        "hackfleischsoße" to "Bolognesesoße (Rind & Tomate)",
+        "hackfleischsosse" to "Bolognesesoße (Rind & Tomate)",
+        "bolognese" to "Bolognesesoße (Rind & Tomate)",
+        "fleischsoße" to "Bolognesesoße (Rind & Tomate)",
+        "käse" to "Gouda / Schnittkäse",
+        "reibekäse" to "Gouda / Schnittkäse",
+        "geriebener käse" to "Gouda / Schnittkäse",
+        "schnittkäse" to "Gouda / Schnittkäse",
+        "hühnerfleisch" to "Hähnchenbrust (gegart)",
+        "hähnchenfleisch" to "Hähnchenbrust (gegart)",
+        "hähnchen" to "Hähnchenbrust (gegart)",
+        "geflügel" to "Hähnchenbrust (gegart)",
+        "pute" to "Putenbrust (gegart)",
+        "putenfleisch" to "Putenbrust (gegart)",
+        "rindfleisch" to "Rindersteak (mager, gegart)",
+        "steak" to "Rindersteak (mager, gegart)",
+        "rumpsteak" to "Rindersteak (mager, gegart)",
+        "schnitzel" to "Schweineschnitzel (natur, gegart)",
+        "dönerfleisch" to "Dönerfleisch (Hähnchen)",
+        "kebabfleisch" to "Dönerfleisch (Hähnchen)",
+        "brot" to "Mischbrot",
+        "brotscheiben" to "Mischbrot",
+        "graubrot" to "Bauernbrot / Graubrot",
+        "brötchen" to "Weißbrot / Weizenbrötchen",
+        "semmel" to "Weißbrot / Weizenbrötchen",
+        "pizzateig" to "Pizzateig (Weizen, gebacken)",
+        "pommes" to "Backofen-Pommes (ungefettet)",
+        "pommes frites" to "Backofen-Pommes (ungefettet)",
+        "salat" to "Blattsalat / Feldsalat",
+        "grüner salat" to "Blattsalat / Feldsalat",
+        "beilagensalat" to "Blattsalat / Feldsalat",
+        "dressing" to "Salatdressing (Essig & Öl)",
+        "salatdressing" to "Salatdressing (Essig & Öl)",
+        "salatsoße" to "Salatdressing (Essig & Öl)",
+        "reis" to "Weißer Reis (gekocht)",
+        "kartoffeln" to "Kartoffeln (gekocht)",
+        "salzkartoffeln" to "Kartoffeln (gekocht)",
+        "pellkartoffeln" to "Kartoffeln (gekocht)",
+        "bratkartoffeln" to "Kartoffeln (gekocht)",
+        "soße" to "Sahnesoße / Rahmsoße",
+        "rahmsoße" to "Sahnesoße / Rahmsoße",
+        "sahnesoße" to "Sahnesoße / Rahmsoße",
+        "knoblauchsoße" to "Tzatziki / Knoblauchsoße (Joghurt)",
+        "joghurtsoße" to "Tzatziki / Knoblauchsoße (Joghurt)",
+        "hühnerbrühe" to "Klare Hühnerbrühe",
+        "gemüsebrühe" to "Klare Gemüsebrühe",
+        "brühe" to "Klare Gemüsebrühe",
+        "limettensaft" to "Zitrone / Zitronensaft",
+        "zitronensaft" to "Zitrone / Zitronensaft",
+        "ei" to "Hühnerei (gekocht)",
+        "eier" to "Hühnerei (gekocht)",
+        "spiegelei" to "Hühnerei (gekocht)",
+        "rührei" to "Hühnerei (gekocht)",
+        "joghurt" to "Naturjoghurt (3,5 %)",
+        "quark" to "Magerquark",
+        "milch" to "Milch (1,5 %)",
+        "öl" to "Olivenöl",
+        "speiseöl" to "Rapsöl",
+        "bratöl" to "Rapsöl",
+        "kaffee" to "Kaffee (schwarz, ungesüßt)",
+        "tee" to "Grüner Tee / Kräutertee (ungesüßt)"
+    )
+
     fun matchCatalogItem(query: String, catalog: List<FoodCatalogEntity>): FoodCatalogEntity? {
         val q = query.trim().lowercase()
         if (q.isBlank() || catalog.isEmpty()) return null
 
         // 1. Exakter Treffer
         catalog.firstOrNull { it.name.lowercase() == q }?.let { return it }
-        // 2. Direkter Teilstring-Treffer
-        catalog.firstOrNull { it.name.lowercase().contains(q) || q.contains(it.name.lowercase().substringBefore(" (")) }
-            ?.let { return it }
-        // 3. Wort-Überschneidung
+
+        // 2. Bekannte Alltags- & Restaurant-Synonyme (verhindert z. B. "Ei" -> "Weizennudeln", "Käse" -> "Käsekuchen")
+        germanSynonyms[q]?.let { mappedName ->
+            catalog.firstOrNull { it.name.equals(mappedName, ignoreCase = true) }?.let { return it }
+        }
+
+        // 3. Treffer am Wortanfang des Hauptnamens (vor Klammer)
+        catalog.firstOrNull { item ->
+            val base = item.name.lowercase().substringBefore(" (").trim()
+            base == q || base.startsWith("$q ") || base.startsWith("$q/")
+        }?.let { return it }
+
+        // 4. Direkter Teilstring-Treffer nur für Begriffe >= 4 Zeichen (verhindert "ei" in "weizennudeln", "öl" in "rapsöl")
+        if (q.length >= 4) {
+            catalog.firstOrNull { item ->
+                val base = item.name.lowercase().substringBefore(" (").trim()
+                base.contains(q) || (base.length >= 4 && q.contains(base))
+            }?.let { return it }
+        }
+
+        // 5. Wort-Überschneidung
         val qTokens = q.split(Regex("[^a-zäöüß0-9]+")).filter { it.length >= 3 }
         if (qTokens.isEmpty()) return null
         return catalog
@@ -208,22 +297,27 @@ $STRUCTURED_PROMPT
     }
 
     private fun buildFallbackCatalogItem(name: String, defaultGrams: Double, obj: JSONObject): FoodCatalogEntity {
-        val protein = obj.optDouble("proteinPer100g", 4.0).takeIf { !it.isNaN() && it >= 0 } ?: 4.0
-        val carbs = obj.optDouble("carbsPer100g", 12.0).takeIf { !it.isNaN() && it >= 0 } ?: 12.0
-        val fat = obj.optDouble("fatPer100g", 3.5).takeIf { !it.isNaN() && it >= 0 } ?: 3.5
-        val fiber = obj.optDouble("fiberPer100g", 2.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(45.0) ?: 2.0
-        val sugar = obj.optDouble("sugarPer100g", 2.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(carbs) ?: 2.0
-        val salt = obj.optDouble("saltPer100g", 0.4).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(15.0) ?: 0.4
-        val computedKcal = (protein * 4.0) + (carbs * 4.0) + (fat * 9.0) + (fiber * 2.0)
-        val rawKcal = obj.optDouble("calPer100g", computedKcal).takeIf { !it.isNaN() && it > 0 } ?: computedKcal
+        val hasAnyMacro = obj.has("proteinPer100g") || obj.has("carbsPer100g") || obj.has("fatPer100g") || obj.has("fiberPer100g")
+        val protein = obj.optDouble("proteinPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(100.0) ?: 0.0
+        val carbs = obj.optDouble("carbsPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(100.0) ?: 0.0
+        val fat = obj.optDouble("fatPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(100.0) ?: 0.0
+        val fiber = obj.optDouble("fiberPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(60.0) ?: 0.0
+        val sugar = obj.optDouble("sugarPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(carbs) ?: 0.0
+        val salt = obj.optDouble("saltPer100g", 0.0).takeIf { !it.isNaN() && it >= 0 }?.coerceAtMost(15.0) ?: 0.0
+        val rawKcal = if (obj.has("calPer100g")) obj.optDouble("calPer100g", Double.NaN) else Double.NaN
+        val sanitizedKcal = if (!hasAnyMacro && (rawKcal.isNaN() || rawKcal < 0.0)) {
+            0.0
+        } else {
+            PlausibilityChecker.sanitizePer100gCalories(rawKcal, protein, carbs, fat, fiber)
+        }
         return FoodCatalogEntity(
             name = name,
             category = "Foto-KI-Erkennung",
             defaultPortionGrams = defaultGrams.coerceIn(5.0, 1500.0),
-            calPer100g = rawKcal.coerceIn(0.0, 900.0),
-            proteinPer100g = protein.coerceAtMost(100.0),
-            carbsPer100g = carbs.coerceAtMost(100.0),
-            fatPer100g = fat.coerceAtMost(100.0),
+            calPer100g = sanitizedKcal,
+            proteinPer100g = protein,
+            carbsPer100g = carbs,
+            fatPer100g = fat,
             satFatPer100g = (fat * 0.3).coerceAtMost(fat),
             fiberPer100g = fiber,
             sugarPer100g = sugar,

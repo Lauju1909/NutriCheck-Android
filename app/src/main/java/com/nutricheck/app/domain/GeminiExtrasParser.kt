@@ -423,14 +423,14 @@ ${if (simpleLanguage) "Wichtig: Schreibe in sehr einfacher Sprache, kurze Sätze
                             )
                         )
                     } else if (obj.has("calPer100g")) {
-                        val protein = obj.optDouble("proteinPer100g", 4.0).safeNonNeg().coerceAtMost(100.0)
-                        val carbs = obj.optDouble("carbsPer100g", 12.0).safeNonNeg().coerceAtMost(100.0)
-                        val fat = obj.optDouble("fatPer100g", 3.5).safeNonNeg().coerceAtMost(100.0)
-                        val fiber = obj.optDouble("fiberPer100g", 2.0).safeNonNeg().coerceAtMost(45.0)
-                        val sugar = obj.optDouble("sugarPer100g", 2.0).safeNonNeg().coerceAtMost(carbs)
-                        val salt = obj.optDouble("saltPer100g", 0.4).safeNonNeg().coerceAtMost(15.0)
-                        val kcal = obj.optDouble("calPer100g", protein * 4 + carbs * 4 + fat * 9 + fiber * 2)
-                            .safeNonNeg().coerceIn(0.0, 900.0)
+                        val protein = obj.optDouble("proteinPer100g", 0.0).safeNonNeg().coerceAtMost(100.0)
+                        val carbs = obj.optDouble("carbsPer100g", 0.0).safeNonNeg().coerceAtMost(100.0)
+                        val fat = obj.optDouble("fatPer100g", 0.0).safeNonNeg().coerceAtMost(100.0)
+                        val fiber = obj.optDouble("fiberPer100g", 0.0).safeNonNeg().coerceAtMost(60.0)
+                        val sugar = obj.optDouble("sugarPer100g", 0.0).safeNonNeg().coerceAtMost(carbs)
+                        val salt = obj.optDouble("saltPer100g", 0.0).safeNonNeg().coerceAtMost(15.0)
+                        val rawKcal = obj.optDouble("calPer100g", Double.NaN)
+                        val kcal = PlausibilityChecker.sanitizePer100gCalories(rawKcal, protein, carbs, fat, fiber)
                         ingredients.add(
                             DraftIngredient(
                                 name = name,
@@ -530,15 +530,29 @@ ${if (simpleLanguage) "Wichtig: Schreibe in sehr einfacher Sprache, kurze Sätze
             val root = JSONObject(cleaned)
             val name = root.optString("productName").trim().ifBlank { "Verpacktes Produkt" }
             val portion = root.optDouble("portionGrams", 100.0).takeIf { !it.isNaN() && it > 0 } ?: 100.0
+            val protein = root.optDouble("protein", 0.0).safeNonNeg().coerceAtMost(100.0)
+            val carbs = root.optDouble("carbs", 0.0).safeNonNeg().coerceAtMost(100.0)
+            val sugar = root.optDouble("sugar", 0.0).safeNonNeg().coerceAtMost(carbs)
+            val fat = root.optDouble("fat", 0.0).safeNonNeg().coerceAtMost(100.0)
+            val satFat = root.optDouble("saturatedFat", 0.0).safeNonNeg().coerceAtMost(fat)
+            val fiber = root.optDouble("fiber", 0.0).safeNonNeg().coerceAtMost(60.0)
+            val salt = root.optDouble("salt", 0.0).safeNonNeg().coerceAtMost(100.0)
+            val sanitizedKcal = PlausibilityChecker.sanitizePer100gCalories(
+                rawKcal = root.optDouble("calories", Double.NaN),
+                protein = protein,
+                carbs = carbs,
+                fat = fat,
+                fiber = fiber
+            )
             val profile = NutrientProfile(
-                calories = root.optDouble("calories", 0.0).safeNonNeg(),
-                protein = root.optDouble("protein", 0.0).safeNonNeg(),
-                carbs = root.optDouble("carbs", 0.0).safeNonNeg(),
-                sugar = root.optDouble("sugar", 0.0).safeNonNeg(),
-                fat = root.optDouble("fat", 0.0).safeNonNeg(),
-                saturatedFat = root.optDouble("saturatedFat", 0.0).safeNonNeg(),
-                fiber = root.optDouble("fiber", 0.0).safeNonNeg(),
-                salt = root.optDouble("salt", 0.0).safeNonNeg()
+                calories = sanitizedKcal,
+                protein = protein,
+                carbs = carbs,
+                sugar = sugar,
+                fat = fat,
+                saturatedFat = satFat,
+                fiber = fiber,
+                salt = salt
             )
             val plausibility = PlausibilityChecker.validateCustomFoodPer100g(profile)
             val warnings = plausibility.blockingErrors + plausibility.warnings
